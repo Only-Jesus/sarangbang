@@ -3,6 +3,7 @@ import * as V from './vault.js';
 import * as M from './model.js';
 import * as W from './views.js';
 import * as I from './importer.js';
+import * as T from './memo.js';
 const { ui } = M, $ = (s, r = document) => r.querySelector(s), root = $('#app'), dlg = $('#dlg'), menu = $('#mention');
 
 // ---------- 기기별 환경 ----------
@@ -136,11 +137,19 @@ const acts = {
     const m = (d.id && V.get(d.id)) || {};
     openDlg(d.id ? '인적사항 수정' : '사랑방원 추가', h`${hid({ id: d.id })}${fld('이름', 'name', m.name, 'text', 'required autocomplete="off"')}
       <div class="three">${fld('태어난 해', 'by', m.by, 'number', 'min="1900" max="2100" placeholder="선택"')}${sel('월', 'bm', nums(12, '월'), m.bm)}${sel('일', 'bd', nums(31, '일'), m.bd)}</div>
-      ${fld('연락처', 'phone', m.phone, 'tel', 'autocomplete="off"')}${fld('학교 · 직장', 'job', m.job, 'text', 'autocomplete="off"')}${fld('사는 곳', 'home', m.home, 'text', 'autocomplete="off"')}${fld('사랑방 등록일', 'joined', m.joined, 'date')}${txt('특징 · 성향', 'trait', m.trait)}
+      ${fld('연락처', 'phone', m.phone, 'tel', 'autocomplete="off"')}${txt('하는 일 · 학교', 'job', m.job)}${txt('사는 곳', 'home', m.home)}${fld('사랑방 등록일', 'joined', m.joined, 'date')}${Object.entries(T.TEXT).slice(2).map(([k, l]) => txt(l, k, m[k]))}${m.raw ? txt('원문 메모', 'raw', m.raw) : ''}
       ${foot(d.id && h`<button type="button" class="btn danger" data-act="memberDel" data-id="${d.id}">명단에서 빼기</button>`)}`, 'member');
   },
-  importForm: () => openDlg('엑셀에서 한 번에 추가', h`<ol class="steps"><li>엑셀에서 <strong>제목 줄까지 포함해</strong> 표를 드래그하고 <kbd>Ctrl</kbd>+<kbd>C</kbd>로 복사합니다.</li><li>아래 칸을 누르고 <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여 넣습니다.</li></ol>
-    <label class="fld"><span>복사한 표</span><textarea name="text" rows="7" wrap="off" placeholder="이름	생년월일	연락처	학교/직장"></textarea></label><p class="mut">이름만 있어도 됩니다. 붙여 넣은 내용은 이 앱 안에서만 처리됩니다.</p>${foot('', '다음')}`, 'import1'),
+  importForm: (d) => openDlg('붙여넣어 한 번에 추가', h`${hid({ who: d.who })}<p>${d.who ? h`<strong>${d.who}</strong> 님에 대해 적어 둔 메모를 그대로 붙여 넣으세요.` : '적어 둔 메모나 엑셀 표를 그대로 붙여 넣으세요. 알아서 구분합니다.'}</p>
+    <label class="fld"><span>메모 또는 엑셀 표</span><textarea name="text" rows="9" placeholder="${d.who ? '' : '홍길동\n'}직장인, 본가 강릉 / 교대 근무라 예배는 격주로 / 등산 좋아함"></textarea></label>
+    <p class="mut">${d.who ? '' : '메모는 사람마다 첫 줄에 이름을 적으면 여러 명도 나뉩니다. 엑셀은 제목 줄까지 복사해 주세요. '}이 단계에서는 이 앱 안에서만 처리됩니다.</p>${foot('', '다음')}`, 'import1'),
+  memoCopy: async () => {
+    memoRead(); const src = imp.people.map((p) => p.src).filter(Boolean).join('\n'), m = T.mask(imp.people.map((p) => ({ name: p.name, text: p.src || '' })), [...M.members(), ...M.archived()].map((x) => x.name));
+    try { await navigator.clipboard.writeText(T.prompt(m.body)); } catch { return toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); }
+    imp.sent = { ...m, src }; drawMemo(); $('.ask', dlg)?.scrollIntoView({ block: 'nearest' }); toast('복사했습니다. Claude에 붙여 넣어 주세요.');
+  },
+  memoReply: () => { const t = $('.ask textarea', dlg).value, er = $('.ask .rerr', dlg); const r = T.isReply(t) && T.readReply(t, imp.sent); if (!r) { er.textContent = 'Claude가 답한 내용 전체를 복사해 붙여 넣어 주세요.'; return; } useReply(r); },
+  memoDrop: (d) => { memoRead(); imp.people.splice(+d.i, 1); drawMemo(); },
   importUndo: () => { for (const u of imp.undo) u.old ? V.patch(u.id, {}, u.old) : V.remove(u.id); const n = imp.undo.length; imp = null; closeDlg(); toast(`방금 넣은 ${n}명을 되돌렸습니다.`); },
   memberDel: (d) => { const m = V.get(d.id); openDlg(`${m.name} 님을 명단에서 뺄까요?`, h`<p><strong>보관</strong>하면 명단에서만 빠지고 기록은 남습니다. 설정에서 언제든 되돌릴 수 있어요.</p><p><strong>완전히 삭제</strong>하면 출석, 기도제목, 일정, 훈련 기록까지 지워지며 되돌릴 수 없습니다.</p><footer><button type="button" class="btn danger" data-act="memberPurge" data-id="${d.id}">완전히 삭제</button><span class="grow"></span>${m.archived ? '' : h`<button type="button" class="btn pri" data-act="memberArchive" data-id="${d.id}">보관</button>`}</footer>`, ''); },
   memberArchive: (d) => { V.patch(d.id, {}, { archived: true }); closeDlg(); go(''); toast('보관했습니다. 설정에서 되돌릴 수 있어요.'); },
@@ -180,6 +189,31 @@ const acts = {
 };
 
 let restoreText = '', imp = null;
+const doneDlg = () => openDlg(`${imp.undo.length}명을 넣었습니다`, h`<p>명단에서 이름을 누르면 내용을 확인하고 고칠 수 있어요. 생일은 캘린더에도 표시됩니다.</p><footer><button type="button" class="btn danger" data-act="importUndo">되돌리기</button><span class="grow"></span><button class="btn pri">확인</button></footer>`, 'ok');
+const findM = (n) => [...M.members(), ...M.archived()].filter((m) => m.name === n.trim());
+const memoTag = (n) => { const l = findM(n); return !n.trim() ? '이름 필요' : l.length > 1 ? `같은 이름 ${l.length}명` : l.length ? '기존 기록에 덧붙임' : '새로 추가'; };
+function memoRead() { const f = $('form', dlg); if (!f || !imp?.people) return; for (const [k, v] of new FormData(f)) { const m = k.match(/^(\d+)\.(\w+)$/); if (m) imp.people[+m[1]][m[2]] = v.trim(); } }
+function useReply({ people, missing }) {
+  const src = (p, i) => imp.people?.find((x) => x.name && x.name === p.name)?.src ?? imp.people?.[i]?.src ?? '';
+  imp = { ...imp, done: true, missing, people: people.map((p, i) => ({ ...p, src: src(p, i) })) }; if (imp.who && people.length === 1) imp.people[0].name = imp.who; drawMemo(); dlg.scrollTop = 0;
+}
+function drawMemo() {
+  const at = dlg.scrollTop, n = imp.people.length;
+  const row = (i, k, l, v, one) => h`<label class="fld"><span>${l}</span>${one ? h`<input name="${i}.${k}" value="${v || ''}" autocomplete="off">` : h`<textarea name="${i}.${k}" rows="1">${v || ''}</textarea>`}</label>`;
+  openDlg(imp.done ? '이렇게 정리했어요' : '이렇게 나눠 봤어요', h`${imp.done ? h`<p class="mut">${imp.missing ? '원래 메모와 대조했습니다. 빨간 글씨가 있으면 확인해 주세요.' : '원래 메모가 남아 있지 않아 대조하지 못했습니다. 내용을 직접 확인해 주세요.'}</p>${imp.missing?.length ? h`<div class="chk"><strong>정리에서 빠졌을 수 있는 내용</strong>${imp.missing.map((x) => h`<p>${x}</p>`)}</div>` : ''}` : h`<div class="ask"><strong>Claude가 문맥까지 읽고 정리하게 하기</strong>
+      <p>아래 분류는 낱말만 보고 나눈 초안입니다. 더 정확하게 하려면 Claude에게 맡기세요.</p>
+      <ol class="steps"><li><button type="button" class="btn tiny" data-act="memoCopy">${imp.sent ? '다시 복사' : '부탁할 글 복사'}</button></li><li><a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Claude 열기</a> → 붙여넣고 보내기</li><li>답을 복사해 아래에 붙여넣기</li></ol>
+      <textarea rows="2" aria-label="Claude의 답" placeholder="Claude의 답"></textarea><p class="rerr" role="alert"></p><button type="button" class="btn soft" data-act="memoReply">답 가져오기</button>
+      <small class="mut">알아본 이름과 휴대폰 번호는 가리고 복사하지만, 나머지 메모 내용은 Claude에 전달됩니다.</small></div>`}
+    ${imp.people.map((p, i) => h`<section class="person"><div class="sub in"><strong>${n > 1 ? `${i + 1}번째 사람` : '정리한 내용'}</strong><span class="tag" data-tag="${i}">${memoTag(p.name)}</span>${n > 1 ? h`<button type="button" class="btn tiny" data-act="memoDrop" data-i="${i}">빼기</button>` : ''}</div>
+      ${p.check?.length ? h`<div class="chk"><strong>확인해 주세요</strong>${p.check.map((x) => h`<p>${x}</p>`)}</div>` : ''}
+      <label class="fld"><span>이름</span><input name="${i}.name" value="${p.name}" list="mnames" autocomplete="off" data-change="memoName" data-i="${i}"></label>
+      ${Object.entries(T.TEXT).map(([k, l]) => row(i, k, l, p[k]))}<div class="three">${Object.entries(T.FIXED).map(([k, l]) => row(i, k, l, p[k], true))}</div>
+      ${p.src ? h`<details><summary>원래 메모</summary><p class="pre">${p.src}</p></details>` : ''}</section>`)}
+    <datalist id="mnames">${M.members().map((m) => h`<option value="${m.name}">`)}</datalist>
+    <p class="mut">원래 메모도 인적사항에 함께 보관합니다. 이미 있는 내용은 지우지 않고 뒤에 덧붙입니다.</p>${foot(h`<button type="button" class="btn soft" data-act="importForm" data-who="${imp.who || ''}">다시 붙여넣기</button>`, `${n}명 넣기`)}`, 'memo2');
+  dlg.scrollTop = at;
+}
 const KIND = { new: '새로 추가', fill: '빈칸 채움', same: '이미 있음', dup: '표 안에서 중복' };
 function drawImport() {
   const at = $('.dbody', dlg)?.parentElement.parentElement.scrollTop || 0;
@@ -203,10 +237,16 @@ const forms = {
     if (!!d.bm !== !!d.bd) return '생일은 월과 일을 함께 골라 주세요.';
     if (d.bm && !validDate(`2000-${d.bm.padStart(2, '0')}-${d.bd.padStart(2, '0')}`)) return '없는 날짜입니다. 생일을 확인해 주세요.';
     const id = d.id || uid('m');
-    V.patch(id, { c: 'member' }, { name, by: int(d.by), bm: int(d.bm), bd: int(d.bd), phone: d.phone.trim(), job: d.job.trim(), home: d.home.trim(), joined: d.joined, trait: d.trait.trim() }); closeDlg();
+    V.patch(id, { c: 'member' }, { name, by: int(d.by), bm: int(d.bm), bd: int(d.bd), phone: d.phone.trim(), job: d.job.trim(), home: d.home.trim(), joined: d.joined, ...Object.fromEntries(['faith', 'attend', 'interest', 'trait', 'raw'].filter((k) => k in d).map((k) => [k, d[k].trim()])) }); closeDlg();
   },
   import1: (d) => {
-    const rows = I.readTable(d.text); if (!rows.length) return '복사한 표를 붙여 넣어 주세요.';
+    const text = d.text.trim(); if (!text) return '메모나 표를 붙여 넣어 주세요.';
+    if (T.isReply(text)) { const r = T.readReply(text, imp?.sent); if (!r) return 'Claude가 답한 내용 전체를 복사해 붙여 넣어 주세요.'; if (!imp?.people) imp = { who: d.who }; return useReply(r); }
+    if (d.who || !T.isTable(text)) {
+      const parts = d.who ? [{ name: d.who, text }] : T.splitPeople(text, [...M.members(), ...M.archived()].map((m) => m.name));
+      imp = { who: d.who, people: parts.map((p) => ({ name: p.name, src: p.text, ...T.classify(p.text) })) }; return drawMemo();
+    }
+    const rows = I.readTable(text);
     imp = I.analyze(rows); if (!imp.body.length) return '제목 줄만 있습니다. 사람이 적힌 줄까지 함께 복사해 주세요.';
     drawImport();
   },
@@ -216,7 +256,23 @@ const forms = {
       if (x.kind === 'new') { const id = uid('m'); V.patch(id, { c: 'member' }, x.p); imp.undo.push({ id }); }
       if (x.kind === 'fill') { const m = V.get(x.id); imp.undo.push({ id: x.id, old: Object.fromEntries(Object.keys(x.add).map((k) => [k, m[k] ?? ''])) }); V.patch(x.id, {}, x.add); }
     }
-    openDlg(`${imp.undo.length}명을 넣었습니다`, h`<p>명단에서 이름을 누르면 내용을 확인하고 고칠 수 있어요. 생일은 캘린더에도 표시됩니다.</p><footer><button type="button" class="btn danger" data-act="importUndo">되돌리기</button><span class="grow"></span><button class="btn pri">확인</button></footer>`, 'ok');
+    doneDlg();
+  },
+  memo2: () => {
+    memoRead(); const todo = [], seen = new Set();
+    if (!imp.people.length) return '넣을 사람이 없습니다.';
+    for (const p of imp.people) {
+      if (!p.name) return '이름이 빈 사람이 있습니다. 이름을 적어 주세요.';
+      if (seen.has(p.name)) return `${p.name} 님이 두 번 있습니다. 이름을 구분하거나 한쪽을 빼 주세요.`; seen.add(p.name);
+      const l = findM(p.name); if (l.length > 1) return `이름이 ${p.name}인 사람이 ${l.length}명입니다. 그 사람의 화면에서 메모를 붙여 넣으려면 먼저 이름을 구분해 주세요.`;
+      const { out, err } = T.toPatch(p, l[0], p.src); if (err) return err; todo.push({ p, m: l[0], out });
+    }
+    imp.undo = [];
+    for (const { p, m, out } of todo) {
+      if (!m) { const id = uid('m'); V.patch(id, { c: 'member' }, { name: p.name, ...out }); imp.undo.push({ id }); }
+      else if (Object.keys(out).length) { imp.undo.push({ id: m.id, old: Object.fromEntries(Object.keys(out).map((k) => [k, m[k] ?? ''])) }); V.patch(m.id, {}, out); }
+    }
+    doneDlg();
   },
   event: (d) => {
     if (!validDate(d.date)) return '날짜를 골라 주세요.'; if (d.end && d.end < d.date) return '끝나는 날이 시작하는 날보다 빠릅니다.';
@@ -236,6 +292,7 @@ const forms = {
   restore: async (d) => { const n = await V.importFile(restoreText, d.code); restoreText = ''; closeDlg(); toast(n ? `기록 ${n}개를 불러왔습니다.` : '새로 불러올 기록이 없습니다.'); },
 };
 const changes = {
+  memoName: (el) => { $(`[data-tag="${el.dataset.i}"]`, dlg).textContent = memoTag(el.value); },
   impMap: (el) => { const v = el.value; if (!['extra', 'skip'].includes(v)) imp.map = imp.map.map((m) => m === v ? 'extra' : m); imp.map[+el.dataset.i] = v; drawImport(); },
   prayMid: (el) => { ui.prayMid = el.value; render(); },
   restore: async (el) => { const f = el.files[0]; el.value = ''; if (!f) return; restoreText = await f.text(); openDlg('백업 불러오기', h`<p>지워진 기록은 되살리고, 더 최근에 고친 기록은 그대로 둡니다.</p>${codeField}${foot('', '불러오기')}`, 'restore'); },

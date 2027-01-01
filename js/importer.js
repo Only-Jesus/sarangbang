@@ -1,7 +1,7 @@
 // 엑셀에서 복사한 표를 사랑방원 정보로 바꾼다. 모든 처리는 브라우저 안에서만 한다.
 import { validDate, ymd } from './util.js';
 
-export const FIELDS = { name: '이름', birth: '생일', by: '태어난 해', phone: '연락처', job: '학교 · 직장', home: '사는 곳', joined: '사랑방 등록일', trait: '특징 · 성향', extra: '특징에 덧붙이기', skip: '넣지 않음' };
+export const FIELDS = { name: '이름', birth: '생일', by: '태어난 해', phone: '연락처', job: '학교 · 직장', home: '사는 곳', joined: '사랑방 등록일', faith: '신앙 배경', attend: '예배 · 출석 상황', interest: '관심사', trait: '특징 · 성향', extra: '특징에 덧붙이기', skip: '넣지 않음' };
 const ALIAS = [
   ['skip', /^(no\.?|번호|순번|연번|순서|#|나이|연령)$/i],
   ['name', /^(이름|성명|성함|사랑방원|방원|name)$/i],
@@ -11,6 +11,9 @@ const ALIAS = [
   ['job', /학교|직장|직업|회사|전공|소속|학과/],
   ['home', /주소|사는곳|거주|지역|동네/],
   ['joined', /등록일|등록날짜|가입일/],
+  ['faith', /신앙|세례|이전교회|출석교회/],
+  ['attend', /예배|출석/],
+  ['interest', /관심|취미|기대|바라는/],
   ['trait', /특징|성향|비고|메모|특이사항|참고/],
 ];
 
@@ -58,7 +61,7 @@ export function readPhone(s) {
   if (/^10\d{8}$/.test(d)) d = '0' + d;                    // 엑셀이 맨 앞 0을 지운 경우
   return /^010\d{8}$/.test(d) ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : s.trim();
 }
-function readJoined(s) {
+export function readJoined(s) {
   const n = (s.match(/\d+/g) || []).map(Number);
   if (n.length === 1 && /^\d{8}$/.test(s.trim())) n.splice(0, 1, +s.slice(0, 4), +s.slice(4, 6), +s.slice(6, 8));
   if (n.length < 3) return '';
