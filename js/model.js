@@ -38,7 +38,25 @@ export function absence(mid) {
   const i = ws.findIndex((w) => w.worship === 'y');
   return { n: i < 0 ? ws.length : i, last: i < 0 ? null : ws[i].date };
 }
-export const careList = () => members().map((m) => ({ m, ...absence(m.id) })).filter((x) => x.n >= CARE_WEEKS).sort((a, b) => b.n - a.n);
+// 연락 기록: 어떻게 닿았는지, 결석 사유, 다음에 연락할 날
+export const HOW = { talk: '연락함', meet: '만남', none: '답 없음' };
+export const WHY = { work: '근무 · 학업', health: '건강', away: '여행 · 집안일', heart: '마음 · 신앙', etc: '기타' };
+export const cares = (mid) => V.all('care').filter((x) => x.mid === mid).sort((a, b) => b.date.localeCompare(a.date) || b.u - a.u);
+// log: 마지막으로 출석한 뒤에 연락한 기록 가운데 가장 최근 것
+export const careList = () => members().map((m) => ({ m, ...absence(m.id) })).filter((x) => x.n >= CARE_WEEKS).sort((a, b) => b.n - a.n)
+  .map((x) => ({ ...x, log: cares(x.m.id).find((c) => !x.last || c.date > x.last) }));
+
+// 이번 주 할 일: 오늘부터 7일
+export const prayedIn = (mid, week) => prayers(mid).filter((x) => x.k !== 'note' && sundayOf(x.date) === week);
+export function todo() {
+  const from = today(), to = addDays(from, 6), ms = members(), week = sundayOf(from);
+  const calls = ms.map((m) => ({ m, log: cares(m.id)[0] })).filter((x) => x.log?.next && x.log.next <= to).sort((a, b) => a.log.next.localeCompare(b.log.next));
+  const fresh = careList().filter((x) => !x.log && !calls.some((c) => c.m.id === x.m.id));
+  const late = V.all('event').filter((e) => e.type === 'one' && !e.done && !e.yearly && e.date < from && e.date >= addDays(from, -14)).sort((a, b) => a.date.localeCompare(b.date));
+  const plans = agenda(from, to).filter((e) => !e.done && (e.mid || e.type === 'one')).filter((e, i, l) => !e.id || l.findIndex((x) => x.id === e.id) === i);
+  const pray = ms.filter((m) => !prayedIn(m.id, week).length);
+  return { from, to, week, calls, fresh, late, plans, pray, n: calls.length + (fresh.length && 1) + late.length + plans.length + (pray.length && 1) };
+}
 
 export const trainings = () => V.all('training').sort((a, b) => a.order - b.order);
 export const progId = (tid, mid) => `p-${tid}-${mid}`;
@@ -70,7 +88,7 @@ export function agenda(from, to) {
 }
 
 export function purgeMember(mid) {
-  V.remove(mid, ...['week', 'prog', 'event', 'memo'].flatMap((c) => V.all(c)).filter((r) => r.mid === mid).map((r) => r.id));
+  V.remove(mid, ...['week', 'prog', 'event', 'memo', 'care'].flatMap((c) => V.all(c)).filter((r) => r.mid === mid).map((r) => r.id));
 }
 
 // 휴지통: 함께 지운 기록은 한 줄로 묶는다
@@ -79,16 +97,16 @@ export function trash() {
   for (const r of V.trashed()) g.set(r.del, [...(g.get(r.del) || []), r]);
   return [...g].sort((a, b) => b[0] - a[0]).map(([at, l]) => {
     const r = l.find((x) => x.c === 'member') || l.find((x) => x.c === 'training') || l[0], who = V.peek(r.mid)?.name || '';
-    const [kind, name] = { member: ['사랑방원', r.name], training: ['훈련', r.name], note: [NOTE[r.type]?.name, r.c === 'note' && noteName(r)], memo: [`${who} 메모`, r.text], event: ['일정', r.title || [who, EVENT[r.type]].filter(Boolean).join(' ')] }[r.c] || ['기록', who];
+    const [kind, name] = { member: ['사랑방원', r.name], training: ['훈련', r.name], note: [NOTE[r.type]?.name, r.c === 'note' && noteName(r)], memo: [`${who} 메모`, r.text], care: [`${who} 연락 기록`, r.text || HOW[r.how]], event: ['일정', r.title || [who, EVENT[r.type]].filter(Boolean).join(' ')] }[r.c] || ['기록', who];
     return { at, r, kind, name, n: l.length, ids: l.map((x) => x.id), left: Math.max(0, Math.ceil((at + V.KEEP_DAYS * 864e5 - Date.now()) / 864e5)) };
   });
 }
 // 사람이나 훈련이 없으면 되돌려도 보이지 않는 기록인지
-export const orphan = (t) => ['memo', 'week', 'prog'].includes(t.r.c) && !V.get(t.r.mid);
+export const orphan = (t) => ['memo', 'week', 'prog', 'care'].includes(t.r.c) && !V.get(t.r.mid);
 
 // 백업: 마지막 날짜와 알림 미루기는 기기끼리 함께 쓴다
 export const BACKUP_DAYS = 30;
 export const backup = () => { const r = V.get('x-backup'), at = r?.at || ''; return { at, days: at ? Math.max(0, daysBetween(at, today())) : null, due: members().length > 0 && (!at || daysBetween(at, today()) >= BACKUP_DAYS) && !(r?.later > today()) }; };
 export const setBackup = (p) => V.patch('x-backup', { c: 'set' }, p);
 
-export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', moreWeeks: false };
+export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', moreWeeks: false, todoOpen: localStorage.todo !== '0' };

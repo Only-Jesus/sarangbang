@@ -49,6 +49,22 @@ const weekNav = () => {
 };
 
 // ---------- 사랑방 ----------
+const nextText = (x) => x.next ? `다음 연락 ${sd(x.next)}${x.next < today() ? ' (지남)' : x.next === today() ? ' (오늘)' : ''}` : '';
+const careBtn = (mid, label = '연락 기록') => h`<button class="btn tiny" data-act="careForm" data-mid="${mid}">${label}</button>`;
+const names = (ms, week) => h`<div class="chips">${ms.map((m) => h`<a class="chip" href="#/m/${m.id}" ${week ? raw(`data-act="goWeek" data-d="${week}"`) : ''}>${m.name}</a>`)}</div>`;
+function todoCard(open) {
+  const t = M.todo(); if (!t.n) return '';
+  const when = (d) => d === t.from ? '오늘' : mdw(d);
+  return h`<section class="card todo"><button class="fold" data-act="todoFold" aria-expanded="${String(open)}"><h2>이번 주 할 일 <b>${t.n}</b><small>${sd(t.from)} ~ ${sd(t.to)}</small></h2>${icon('right')}</button>${open ? h`
+    ${t.calls.map(({ m, log }) => h`<div class="care-row"><a href="#/m/${m.id}"><strong>${m.name} 님에게 연락</strong><small class="${log.next < t.from ? 'late' : ''}">${nextText(log)}</small>${log.text && h`<small class="clip">${log.text}</small>`}</a><span class="acts">${m.phone && h`<a class="ib" href="tel:${m.phone}" aria-label="${m.name}에게 전화">${icon('phone')}</a>`}${careBtn(m.id)}</span></div>`)}
+    ${t.fresh.length ? h`<div class="group"><strong>아직 연락 기록이 없는 관리 대상</strong>${names(t.fresh.map((x) => x.m))}</div>` : ''}
+    ${t.late.map((e) => h`<button class="ev t-one" data-act="eventForm" data-id="${e.id}"><span class="bar"></span><span class="grow"><strong>${e.title || `${V.get(e.mid)?.name || ''} 원투원`}</strong><small>${mdw(e.date)} · 지난 약속입니다. 나눈 이야기를 적고 ‘완료함’을 눌러 주세요.</small></span></button>`)}
+    ${t.plans.map((e) => h`<${raw(e.auto ? 'a' : 'button')} class="ev t-${e.type}" ${e.auto ? h`href="#/m/${e.mid}"` : h`data-act="eventForm" data-id="${e.id}"`}><span class="bar"></span><span class="grow"><strong>${e.title}</strong><small>${[when(e.date), e.time].filter(Boolean).join(' · ')}</small></span></${raw(e.auto ? 'a' : 'button')}>`)}
+    ${t.pray.length ? h`<div class="group"><strong>이번 주 기도제목을 아직 안 적은 사람</strong>${names(t.pray, t.week)}</div>` : ''}` : ''}</section>`;
+}
+const careRow = (c) => h`<div class="care-row"><a href="#/m/${c.m.id}"><strong>${c.m.name}</strong>${c.log?.why && h` <span class="tag">${M.WHY[c.log.why]}</span>`}<small>${c.n}주 연속 결석 · ${c.last ? `마지막 출석 ${sd(c.last)}` : '출석 기록 없음'}</small>
+  <small class="${c.log ? '' : 'late'}">${c.log ? [`${sd(c.log.date)} ${M.HOW[c.log.how]}`, nextText(c.log)].filter(Boolean).join(' · ') : '아직 연락 기록이 없습니다'}</small></a>
+  <span class="acts">${c.m.phone && h`<a class="ib" href="tel:${c.m.phone}" aria-label="${c.m.name}에게 전화">${icon('phone')}</a>`}${careBtn(c.m.id)}<button class="btn tiny" data-act="eventForm" data-type="one" data-mid="${c.m.id}">원투원 잡기</button></span></div>`;
 export function home(mid) {
   const ms = M.members(), care = M.careList(), ws = ms.map((m) => M.week(ui.week, m.id));
   const cnt = (f, v) => ws.filter((w) => w?.[f] === v).length;
@@ -59,8 +75,8 @@ export function home(mid) {
     ${!ms.length ? empty('아직 사랑방원이 없습니다', '이름만 적어도 바로 시작할 수 있어요.', h`<button class="btn pri" data-act="memberForm">첫 사랑방원 추가</button><button class="btn soft" data-act="importForm">메모·파일 가져오기</button>`) : h`
     <div class="stats"><div><small>사랑방원</small><b>${ms.length}</b></div><div><small>예배 출석</small><b>${cnt('worship', 'y')}</b></div><div><small>사랑방 출석</small><b>${cnt('group', 'y')}</b></div><div class="${care.length ? 'warn' : ''}"><small>관리 대상</small><b>${care.length}</b></div></div>
     ${M.backup().due ? h`<section class="card note1"><p><strong>백업할 때가 됐어요</strong><small>${M.backup().at ? `마지막 백업이 ${M.backup().days}일 전입니다.` : '아직 백업한 적이 없습니다.'} 기기를 잃어버리거나 기록이 잘못됐을 때 필요합니다.</small></p><div class="btns"><button class="btn tiny" data-act="backupLater">일주일 뒤에</button><button class="btn pri" data-act="backup">백업 파일 저장</button></div></section>` : ''}
-    ${care.length ? h`<section class="card care"><h2>관리 대상 <small>예배 ${M.CARE_WEEKS}주 이상 연속 결석</small></h2>${care.map((c) => h`<div class="care-row"><a href="#/m/${c.m.id}"><strong>${c.m.name}</strong><small>${c.n}주 연속 결석 · ${c.last ? `마지막 출석 ${sd(c.last)}` : '출석 기록 없음'}</small></a>
-      ${c.m.phone && h`<a class="ib" href="tel:${c.m.phone}" aria-label="${c.m.name}에게 전화">${icon('phone')}</a>`}<button class="btn tiny" data-act="eventForm" data-type="one" data-mid="${c.m.id}">원투원 잡기</button></div>`)}</section>` : ''}
+    ${ui.week === sundayOf(today()) ? todoCard(ui.todoOpen) : ''}
+    ${care.length ? h`<section class="card care"><h2>관리 대상 <small>예배 ${M.CARE_WEEKS}주 이상 연속 결석</small></h2>${care.map(careRow)}</section>` : ''}
     <div class="sub"><h2>출석 ${left ? h`<small>예배 미체크 ${left}명</small>` : h`<small>모두 체크함</small>`}</h2>${left ? h`<button class="btn tiny" data-act="allIn">남은 인원 모두 출석</button>` : ''}</div>
     <div class="list">${ms.map((x) => { const w = M.week(ui.week, x.id); return h`<article class="card row ${x.id === mid ? 'on' : ''}"><a class="who" href="#/m/${x.id}">${avatar(x)}<span><strong>${x.name}</strong><small class="clip">${w?.prayer ? w.prayer : x.job?.split('\n')[0] || '기록 보기'}</small></span>${icon('right')}</a>
       <div class="atts">${seg(ui.week, x, 'worship', '예배')}${seg(ui.week, x, 'group', '사랑방')}</div></article>`; })}</div>`}
@@ -88,7 +104,7 @@ function member(m) {
   const lf = ui.logF, has = { all: M.hasText, pray: (x) => x.prayer, faith: (x) => x.heart || x.heartT || x.spirit || x.spiritT, etc: (x) => x.memo }[lf];
   const logs = [...ws.filter((x) => x.date !== ui.week && has(x)), ...M.memosOf(m.id).filter((x) => lf === 'all' || x.k === lf)].sort((a, b) => b.date.localeCompare(a.date)), shown = ui.moreWeeks ? logs : logs.slice(0, 6);
   const evs = V.all('event').filter((e) => e.mid === m.id).sort((a, b) => b.date.localeCompare(a.date));
-  const ts = M.trainings(), men = M.mentions(m.id);
+  const ts = M.trainings(), men = M.mentions(m.id), cs = M.cares(m.id);
   const birth = m.bm && m.bd ? `${m.by ? m.by + '년 ' : ''}${m.bm}월 ${m.bd}일` : '';
   const info = [['생일', birth], ['연락처', m.phone], ['하는 일', m.job], ['사는 곳', m.home], ['사랑방 등록', m.joined && full(m.joined)], ['신앙 배경', m.faith], ['예배·출석', m.attend], ['관심사', m.interest], ['특징', m.trait]].filter((x) => x[1]);
   return h`<div class="detail"><div class="card mhead"><a class="ib back" href="#/" aria-label="목록으로">${icon('left')}</a>${avatar(m)}<div class="grow"><h1>${m.name}</h1><small>${[m.archived && '보관됨', m.job?.split('\n')[0], birth && `생일 ${m.bm}/${m.bd}`].filter(Boolean).join(' · ')}</small></div>
@@ -109,6 +125,8 @@ function member(m) {
     <div class="chips">${[['all', '전체'], ...Object.entries(M.MEMO)].map(([k, l]) => h`<button data-act="logF" data-v="${k}" aria-pressed="${String(lf === k)}">${l}</button>`)}</div>
     ${logs.length ? byMonth(shown, (x) => x.c === 'memo' ? memoRow(x) : h`<div class="past"><button class="link" data-act="goWeek" data-d="${x.date}">${weekNo(x.date)} · ${sd(x.date)}</button>${stateLine(x, lf)}</div>`) : h`<p class="mut">매주 적은 내용과 메모가 여기에 날짜별로 쌓입니다.</p>`}
     ${logs.length > shown.length ? h`<button class="btn soft full" data-act="moreWeeks">이전 기록 ${logs.length - shown.length}개 더 보기</button>` : ''}</section>
+  <section class="card"><div class="sub in"><h2>연락 기록</h2><button class="btn tiny" data-act="careForm" data-mid="${m.id}">${icon('plus')}추가</button></div>
+    ${cs.length ? cs.map((x, i) => h`<div class="past"><div class="sub in"><small>${mdw(x.date)}<span class="tag">${M.HOW[x.how]}</span>${x.why && h`<span class="tag">${M.WHY[x.why]}</span>`}</small><button class="ib sm" data-act="careForm" data-id="${x.id}" aria-label="연락 기록 고치기">${icon('edit')}</button></div>${x.text && h`<p class="pre one">${x.text}</p>`}${!i && x.next && h`<small class="${x.next < today() ? 'late' : ''}">${nextText(x)}</small>`}</div>`) : h`<p class="mut">결석했을 때 연락한 내용과 다음에 연락할 날을 남겨 보세요.</p>`}</section>
   <section class="card"><div class="sub in"><h2>원투원 · 일정</h2><button class="btn tiny" data-act="eventForm" data-type="one" data-mid="${m.id}">${icon('plus')}추가</button></div>
     ${evs.length ? evs.map((e) => evRow({ ...e, title: e.title || M.EVENT[e.type] }, true)) : h`<p class="mut">원투원 약속과 나눈 이야기를 남겨 보세요.</p>`}</section>
   <section class="card"><h2>훈련</h2>${ts.length ? h`<div class="tchips">${ts.map((t) => { const p = M.prog(t.id, m.id); return h`<button class="tchip ${p?.s || ''}" data-act="progForm" data-tid="${t.id}" data-mid="${m.id}">${t.name}<small>${M.progText(t, p) || '미수강'}</small></button>`; })}</div>` : h`<p class="mut">훈련 탭에서 훈련 목록을 먼저 만들어 주세요.</p>`}</section>
@@ -150,7 +168,7 @@ const weekCard = (date, l, ms) => h`<section class="card wk"><div class="sub in"
 // 이번 주(또는 고른 주)에 모두의 기도제목
 function prayWeek() {
   const ms = M.members(), got = [], none = [];
-  for (const m of ms) { const l = M.prayers(m.id).filter((x) => x.k !== 'note' && sundayOf(x.date) === ui.week); (l.length ? got : none).push({ m, l }); }
+  for (const m of ms) { const l = M.prayedIn(m.id, ui.week); (l.length ? got : none).push({ m, l }); }
   return h`<section class="card wk"><div class="sub in"><strong>${weekNo(ui.week)}</strong>${got.length ? h`<button class="btn tiny" data-act="copyPray" data-d="${ui.week}">${icon('copy')}복사</button>` : ''}</div>
     ${got.map(({ m, l }) => h`<div class="prow"><a href="#/m/${m.id}" data-act="goWeek" data-d="${ui.week}">${m.name}</a><div>${l.map((x) => x.k === 'week' ? h`<p>${rich(x.r.prayer, x.r.links)}</p>` : h`<p><span class="tag">${sd(x.date)} 메모</span>${x.r.text}</p>`)}</div></div>`)}
     ${none.length ? h`<p class="mut">아직 적지 않은 사람</p><div class="chips">${none.map(({ m }) => h`<a class="chip" href="#/m/${m.id}" data-act="goWeek" data-d="${ui.week}">${m.name}</a>`)}</div>` : ''}

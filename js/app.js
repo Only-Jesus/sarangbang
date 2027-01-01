@@ -136,6 +136,16 @@ const acts = {
   },
   memoDel: (d) => openDlg('이 메모를 삭제할까요?', h`<p class="pre">${V.get(d.id)?.text}</p><p>휴지통에서 30일 동안 되돌릴 수 있습니다.</p><footer><button type="button" class="btn danger" data-act="memoKill" data-id="${d.id}">삭제</button><span class="grow"></span><button class="btn pri">그대로 두기</button></footer>`, ''),
   memoKill: (d) => { V.remove(d.id); closeDlg(); binned('메모를'); },
+  careForm: (d) => {
+    const x = (d.id && V.get(d.id)) || { mid: d.mid, how: 'talk', date: today() };
+    openDlg(`${V.get(x.mid)?.name || ''} 연락 기록`, h`${hid({ id: d.id, mid: x.mid })}<fieldset class="radios"><legend>연락 결과</legend>${Object.entries(M.HOW).map(([v, l]) => h`<label><input type="radio" name="how" value="${v}" ${x.how === v ? raw('checked') : ''}><span>${l}</span></label>`)}</fieldset>
+      <div class="two">${fld('연락한 날', 'date', x.date, 'date')}${sel('결석 사유 (선택)', 'why', [['', '선택 안 함'], ...Object.entries(M.WHY)], x.why)}</div>${txt('나눈 이야기 (선택)', 'text', x.text)}
+      ${fld('다음에 연락할 날 (선택)', 'next', x.next, 'date')}<div class="btns">${[[3, '3일 뒤'], [7, '일주일 뒤'], [14, '2주 뒤']].map(([n, l]) => h`<button type="button" class="btn tiny" data-act="nextIn" data-n="${n}">${l}</button>`)}<button type="button" class="btn tiny" data-act="nextIn">비우기</button></div>
+      ${foot(d.id && h`<button type="button" class="btn danger" data-act="careDel" data-id="${d.id}">삭제</button>`)}`, 'care');
+  },
+  nextIn: (d, el) => { const f = el.form.elements; f.next.value = d.n ? addDays(validDate(f.date.value) ? f.date.value : today(), +d.n) : ''; },
+  careDel: (d) => { V.remove(d.id); closeDlg(); binned('연락 기록을'); },
+  todoFold: () => { ui.todoOpen = !ui.todoOpen; localStorage.todo = ui.todoOpen ? '1' : '0'; render(); },
   moreWeeks: () => { ui.moreWeeks = true; render(); },
   month: (d) => { const [y, m] = ui.month.split('-').map(Number); ui.month = iso(new Date(y, m - 1 + +d.d, 1)).slice(0, 7); render(); },
   thisMonth: () => { ui.month = today().slice(0, 7); ui.day = today(); render(); },
@@ -322,6 +332,10 @@ const forms = {
   memo: (d) => {
     const text = d.text.trim(); if (!text) return '내용을 적어 주세요.'; if (!validDate(d.date)) return '날짜를 골라 주세요.';
     V.patch(d.id || uid('k'), { c: 'memo', mid: d.mid }, { k: d.k, date: d.date, text }); closeDlg(); toast('메모를 저장했습니다.');
+  },
+  care: (d) => {
+    if (!validDate(d.date)) return '연락한 날을 골라 주세요.'; if (d.next && d.next <= d.date) return '다음에 연락할 날은 연락한 날보다 뒤여야 합니다.';
+    V.patch(d.id || uid('c'), { c: 'care', mid: d.mid }, { how: d.how, date: d.date, why: d.why, text: d.text.trim(), next: d.next }); closeDlg(); toast(d.next ? `${md(d.next)}에 다시 연락하도록 적어 두었습니다.` : '연락 기록을 저장했습니다.');
   },
   memo2: () => {
     memoRead(); const todo = [], seen = new Set();
