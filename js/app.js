@@ -1,0 +1,310 @@
+import { h, raw, today, addDays, sundayOf, iso, md, mdw, sd, uid, validDate } from './util.js';
+import * as V from './vault.js';
+import * as M from './model.js';
+import * as W from './views.js';
+const { ui } = M, $ = (s, r = document) => r.querySelector(s), root = $('#app'), dlg = $('#dlg'), menu = $('#mention');
+
+// ---------- 기기별 환경 ----------
+const pref = { theme: localStorage.theme || '', lockMin: +localStorage.lockMin || 30 };
+const applyTheme = () => { document.documentElement.dataset.theme = pref.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme); applyTheme();
+
+let toastT; const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 3200); };
+const ERR = {
+  BADPIN: '비밀번호가 맞지 않습니다.', BADCODE: '연결 코드가 맞지 않습니다.', OFFLINE: '인터넷에 연결되지 않았습니다. 연결한 뒤 다시 시도해 주세요.',
+  EXISTS: '이미 만들어 둔 사랑방이 있습니다. 쓰던 기기의 설정에서 연결 코드를 확인해 연결해 주세요.', NOVAULT: '아직 저장된 사랑방이 없습니다. 처음 만든 기기에서 앱을 한 번 열어 동기화해 주세요.',
+  TOOMANY: '여러 번 틀려 잠시 막혔습니다. 몇 분 뒤 다시 시도해 주세요.', BADFILE: '사랑방 백업 파일이 아닙니다.', NOLOCAL: '이 기기에 저장된 기록이 없습니다.',
+  SERVER: '동기화 서버가 요청을 받지 않았습니다. Firebase의 이메일/비밀번호 로그인 설정을 확인해 주세요.',
+  DENIED: '동기화 서버가 접근을 막았습니다. Firebase 데이터베이스 규칙을 확인해 주세요.',
+};
+const errText = (e) => { if (e.code === 'WAIT') return `여러 번 틀려 잠시 막혔습니다. ${Math.ceil(e.wait / 60000)}분 뒤 다시 시도해 주세요.`; if (!ERR[e.code]) console.error(e); return ERR[e.code] || '문제가 생겨 완료하지 못했습니다. 잠시 뒤 다시 시도해 주세요.'; };
+
+// ---------- 잠금 화면 ----------
+const pin = (name, label) => h`<label class="fld"><span>${label}</span><input class="pin" type="password" name="${name}" inputmode="numeric" maxlength="4" autocomplete="off" data-pin required></label>`;
+const pin2 = h`${pin('pin', '새 비밀번호 (숫자 4자리)')}${pin('pin2', '한 번 더')}`;
+const codeField = h`<label class="fld"><span>연결 코드</span><input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" required></label>`;
+const fileLink = h`<label class="link">백업 파일로 시작<input type="file" accept=".json,application/json" data-change="startFile" class="sr"></label>`;
+async function gate(mode, msg = '') {
+  const st = await V.localState();
+  mode ||= st === 'pin' ? 'unlock' : st === 'code' ? 'code' : V.cloudOn() ? 'welcome' : 'create';
+  closeMenu(); if (dlg.open) dlg.close();
+  const err = h`<p class="err" role="alert">${msg}</p>`, back = (t) => st === 'none' && !V.cloudOn() ? '' : h`<button class="link" data-gate="">${t}</button>`;
+  const body = {
+    unlock: () => h`<h1>우리 사랑방</h1><p>비밀번호 4자리를 입력해 주세요.</p><form data-form="unlock">${pin('pin', '비밀번호')}${err}<button class="btn pri full">열기</button></form><div class="links"><button class="link" data-gate="code">비밀번호를 잊었어요</button></div>`,
+    welcome: () => h`<h1>우리 사랑방</h1><p>이 기기에서 처음 여셨네요.</p><div class="choose"><button class="btn pri full" data-gate="code">쓰던 사랑방 연결하기</button><button class="btn soft full" data-gate="create">새로 시작하기</button></div>${err}<div class="links">${fileLink}</div>`,
+    create: () => h`<h1>우리 사랑방 시작하기</h1><p>열 때마다 누를 숫자 4자리를 정해 주세요.</p><form data-form="create">${pin2}${err}<button class="btn pri full">시작하기</button></form><div class="links">${back('돌아가기')}${st === 'none' && !V.cloudOn() ? fileLink : ''}</div>`,
+    code: () => h`<h1>연결 코드로 열기</h1><p>쓰던 기기의 설정에서 ‘연결 코드 보기’를 누르면 나옵니다. 이 기기에서 쓸 숫자 4자리도 함께 정해 주세요.</p><form data-form="code">${codeField}${pin2}${err}<button class="btn pri full">연결하기</button></form><div class="links">${st === 'code' ? '' : back('돌아가기')}</div>`,
+  }[mode]();
+  root.innerHTML = h`<main class="gate"><div class="card"><img src="icons/icon-192.png" alt="" width="64" height="64">${body}</div></main>`;
+  $('input:not(.sr)', root)?.focus();
+}
+const codeDlg = (title, code) => openDlg(title, h`<p>다른 기기를 처음 연결하거나 비밀번호 4자리를 잊었을 때 필요합니다. 종이에 적거나 안전한 곳에 보관하고, 다른 사람에게는 알려 주지 마세요.</p><output class="code">${code}</output><footer><span class="grow"></span><button class="btn pri">확인</button></footer>`, 'ok');
+const badPin = (d) => !V.PIN.test(d.pin) ? '숫자 4자리로 정해 주세요.' : d.pin !== d.pin2 ? '두 비밀번호가 서로 다릅니다.' : '';
+
+// ---------- 화면 그리기 ----------
+const route = () => decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/');
+let draft = null, stale = false, lastTop = null, shell = false; const scrolls = {};
+const go = (hash, replace) => replace ? location.replace('#/' + hash) : (location.hash = '#/' + hash);
+const isTyping = () => dlg.open || (document.activeElement?.matches?.('textarea,input,select') && $('#view')?.contains(document.activeElement));
+
+function page() {
+  const [a, b, c] = route();
+  if (a === 'm') { const m = V.get(b); return m ? ['', W.home(b)] : go('', true); }
+  if (a === 'cal') return ['cal', W.cal()];
+  if (a === 'pray') return ['pray', W.pray()];
+  if (a === 'sermon') return ['sermon', W.sermon()];
+  if (a === 'train') return ['train', W.train()];
+  if (a === 'set') return ['set', W.settings(pref)];
+  if (a === 'new' && M.NOTE[b]) {
+    if (draft?.type !== b) draft = { id: uid('n'), c: 'note', type: b, date: b === 'sermon' ? sundayOf(today()) : today() };
+    return [b === 'sermon' ? 'sermon' : 'pray', W.noteEdit(draft)];
+  }
+  if (a === 'n') { const n = V.get(b); if (!n) return go('pray', true); return [n.type === 'sermon' ? 'sermon' : 'pray', c === 'edit' ? W.noteEdit(n) : W.note(n)]; }
+  if (a) return go('', true);
+  return ['', W.home()];
+}
+function render() {
+  if (!V.isOpen()) return;
+  if (!shell) {
+    root.innerHTML = h`<header class="top"><a class="brand" href="#/"><img src="icons/icon-192.png" alt="" width="30" height="30"><span>우리 사랑방</span></a>
+      <nav class="tabs" aria-label="화면">${W.TABS.map(([k, l, i]) => h`<a href="#/${k}" data-tab="${k}">${W.icon(i)}<span>${l}</span></a>`)}</nav>
+      <div class="tools-r"><a class="sync" href="#/set" id="sync"></a><button class="ib" data-act="lock" aria-label="잠그기">${W.icon('lock')}</button><a class="ib" href="#/set" aria-label="설정">${W.icon('gear')}</a></div></header><main id="view"></main>`;
+    shell = true; drawSync();
+  }
+  const p = page(); if (!p) return;
+  const view = $('#view'), act = document.activeElement, key = view.contains(act) && act.dataset.act ? JSON.stringify(act.dataset) : null;
+  const sc = $('.tblwrap')?.scrollLeft, det = $('.col-detail')?.scrollTop;
+  closeMenu(); view.innerHTML = p[1]; stale = false;
+  view.querySelectorAll('textarea').forEach(grow);
+  if (sc && $('.tblwrap')) $('.tblwrap').scrollLeft = sc;
+  if (det && $('.col-detail')) $('.col-detail').scrollTop = det;
+  if (key) [...view.querySelectorAll('[data-act]')].find((e) => JSON.stringify(e.dataset) === key)?.focus({ preventScroll: true });
+  root.querySelectorAll('[data-tab]').forEach((t) => t.dataset.tab === p[0] ? t.setAttribute('aria-current', 'page') : t.removeAttribute('aria-current'));
+}
+const drawSync = () => { const e = $('#sync'); if (e) { e.textContent = W.SYNC[V.getStatus()]; e.dataset.s = V.getStatus(); } };
+const grow = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+let curHash = location.hash;
+addEventListener('hashchange', () => {
+  scrolls[curHash] = scrollY; curHash = location.hash;
+  if (!V.isOpen()) return;
+  const [a] = route(); ui.moreWeeks = false; if (a !== 'new') draft = null;
+  render();
+  const wideSplit = innerWidth >= 1000 && lastTop !== null && ['', 'm'].includes(a) && ['', 'm'].includes(lastTop);
+  if (wideSplit) { const d = $('.col-detail'); if (d) d.scrollTop = 0; } else scrollTo(0, a === 'm' || a === 'n' || a === 'new' ? 0 : scrolls[location.hash] || 0);
+  lastTop = a;
+});
+V.on((t) => {
+  if (t === 'status') { drawSync(); if (route()[0] === 'set' && V.isOpen() && !isTyping()) render(); }
+  if (t === 'saved') { const s = $('#saved'); if (s?.textContent) s.textContent = '저장됨'; }
+  if (t === 'savefail') toast('이 기기에 저장하지 못했습니다. 저장 공간을 확인해 주세요.');
+  if (t === 'data' && V.isOpen()) { if (isTyping()) stale = true; else render(); }
+});
+document.addEventListener('focusout', () => setTimeout(() => { if (stale && !isTyping()) render(); }, 250));
+function enter() { shell = false; render(); lastTop = route()[0]; touchIdle(); navigator.storage?.persist?.(); }
+async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; ui.q = ui.qs = ''; dlg.innerHTML = ''; await gate(); }
+
+// ---------- 대화상자 ----------
+const openDlg = (title, body, form) => { closeMenu(); dlg.innerHTML = h`<form method="dialog" data-form="${form}" novalidate><header><h2>${title}</h2><button type="button" class="ib" data-act="close" aria-label="닫기">✕</button></header><div class="dbody">${body}</div></form>`; if (!dlg.open) dlg.showModal(); };
+const closeDlg = () => { if (dlg.open) dlg.close(); dlg.innerHTML = ''; if (V.isOpen()) render(); };
+dlg.addEventListener('click', (e) => { if (e.target === dlg) closeDlg(); });
+dlg.addEventListener('close', () => { if (!dlg.open && dlg.innerHTML) closeDlg(); });   // Esc 로 닫은 경우
+const fld = (l, name, v, type = 'text', ex = '') => h`<label class="fld"><span>${l}</span><input name="${name}" type="${type}" value="${v ?? ''}" ${raw(ex)}></label>`;
+const sel = (l, name, opts, v) => h`<label class="fld"><span>${l}</span><select name="${name}">${opts.map(([k, t]) => h`<option value="${k}" ${String(v ?? '') === String(k) ? raw('selected') : ''}>${t}</option>`)}</select></label>`;
+const txt = (l, name, v) => h`<label class="fld"><span>${l}</span><textarea name="${name}" rows="3">${v || ''}</textarea></label>`;
+const foot = (del, label = '저장') => h`<p class="err" role="alert"></p><footer>${del}<span class="grow"></span><button class="btn pri">${label}</button></footer>`;
+const nums = (n, s) => [['', s], ...Array.from({ length: n }, (_, i) => [i + 1, `${i + 1}${s}`])];
+const hid = (o) => Object.entries(o).map(([k, v]) => h`<input type="hidden" name="${k}" value="${v || ''}">`);
+
+const acts = {
+  close: () => closeDlg(), lock, sync: () => V.resume(),
+  week: (d) => { ui.week = addDays(ui.week, +d.d); render(); },
+  goWeek: (d, el) => { ui.week = sundayOf(d.d); if (!el.hasAttribute('href')) { render(); $('.col-detail .weeknav')?.scrollIntoView({ block: 'center' }); } },
+  att: (d) => { const v = M.week(ui.week, d.mid)?.[d.f]; M.patchWeek(ui.week, d.mid, { [d.f]: v === d.v ? '' : d.v }); render(); },
+  allIn: () => { for (const m of M.members()) { const w = M.week(ui.week, m.id); if (!w?.worship) M.patchWeek(ui.week, m.id, { worship: 'y', group: w?.group || 'y' }); } render(); toast('체크하지 않은 인원을 모두 출석으로 표시했습니다.'); },
+  level: (d) => { const mid = route()[1], v = M.week(ui.week, mid)?.[d.f]; M.patchWeek(ui.week, mid, { [d.f]: v === +d.v ? 0 : +d.v }); render(); },
+  moreWeeks: () => { ui.moreWeeks = true; render(); },
+  month: (d) => { const [y, m] = ui.month.split('-').map(Number); ui.month = iso(new Date(y, m - 1 + +d.d, 1)).slice(0, 7); render(); },
+  thisMonth: () => { ui.month = today().slice(0, 7); ui.day = today(); render(); },
+  day: (d) => { ui.day = d.d; render(); }, evFilter: (d) => { ui.evFilter = d.v; render(); },
+  prayCat: (d) => { ui.prayCat = d.v; render(); },
+  copyPray: async (d) => {
+    const l = M.members().map((m) => [m.name, M.week(d.d, m.id)?.prayer]).filter((x) => x[1]);
+    try { await navigator.clipboard.writeText(`[${md(d.d)} 주일 기도제목]\n\n` + l.map(([n, p]) => `${n}\n${p}`).join('\n\n')); toast('기도제목을 복사했습니다.'); } catch { toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); }
+  },
+  memberForm: (d) => {
+    const m = (d.id && V.get(d.id)) || {};
+    openDlg(d.id ? '인적사항 수정' : '사랑방원 추가', h`${hid({ id: d.id })}${fld('이름', 'name', m.name, 'text', 'required autocomplete="off"')}
+      <div class="three">${fld('태어난 해', 'by', m.by, 'number', 'min="1900" max="2100" placeholder="선택"')}${sel('월', 'bm', nums(12, '월'), m.bm)}${sel('일', 'bd', nums(31, '일'), m.bd)}</div>
+      ${fld('연락처', 'phone', m.phone, 'tel', 'autocomplete="off"')}${fld('학교 · 직장', 'job', m.job, 'text', 'autocomplete="off"')}${fld('사는 곳', 'home', m.home, 'text', 'autocomplete="off"')}${fld('사랑방 등록일', 'joined', m.joined, 'date')}${txt('특징 · 성향', 'trait', m.trait)}
+      ${foot(d.id && h`<button type="button" class="btn danger" data-act="memberDel" data-id="${d.id}">명단에서 빼기</button>`)}`, 'member');
+  },
+  memberDel: (d) => { const m = V.get(d.id); openDlg(`${m.name} 님을 명단에서 뺄까요?`, h`<p><strong>보관</strong>하면 명단에서만 빠지고 기록은 남습니다. 설정에서 언제든 되돌릴 수 있어요.</p><p><strong>완전히 삭제</strong>하면 출석, 기도제목, 일정, 훈련 기록까지 지워지며 되돌릴 수 없습니다.</p><footer><button type="button" class="btn danger" data-act="memberPurge" data-id="${d.id}">완전히 삭제</button><span class="grow"></span>${m.archived ? '' : h`<button type="button" class="btn pri" data-act="memberArchive" data-id="${d.id}">보관</button>`}</footer>`, ''); },
+  memberArchive: (d) => { V.patch(d.id, {}, { archived: true }); closeDlg(); go(''); toast('보관했습니다. 설정에서 되돌릴 수 있어요.'); },
+  memberPurge: (d) => { const n = V.get(d.id).name; M.purgeMember(d.id); closeDlg(); go(''); toast(`${n} 님의 기록을 모두 삭제했습니다.`); },
+  unarchive: (d) => { V.patch(d.id, {}, { archived: false }); render(); },
+  eventForm: (d) => {
+    const e = (d.id && V.get(d.id)) || { type: d.type || 'church', mid: d.mid, date: d.date || (ui.day >= today() ? ui.day : today()) };
+    const ms = [...M.members(), ...M.archived().filter((m) => m.id === e.mid)];
+    openDlg(d.id ? '일정 수정' : '일정 추가', h`${hid({ id: d.id })}<div class="two">${sel('종류', 'type', Object.entries(M.EVENT), e.type)}${sel('사람', 'mid', [['', '전체 / 없음'], ...ms.map((m) => [m.id, m.name])], e.mid)}</div>
+      ${fld('제목 (비우면 자동)', 'title', e.title, 'text', 'autocomplete="off"')}<div class="two">${fld('날짜', 'date', e.date, 'date', 'required')}${fld('시간', 'time', e.time, 'time')}</div>${fld('끝나는 날 (여러 날일 때)', 'end', e.end, 'date')}
+      ${txt('메모 · 나눈 이야기', 'memo', e.memo)}<label class="ck"><input type="checkbox" name="yearly" ${e.yearly ? raw('checked') : ''}>매년 반복</label><label class="ck"><input type="checkbox" name="done" ${e.done ? raw('checked') : ''}>완료함</label>
+      ${foot(d.id && h`<button type="button" class="btn danger" data-act="eventDel" data-id="${d.id}">삭제</button>`)}`, 'event');
+  },
+  eventDel: (d) => { V.remove(d.id); closeDlg(); toast('일정을 삭제했습니다.'); },
+  trainForm: (d) => {
+    const t = (d.id && V.get(d.id)) || {}, ts = M.trainings(), i = ts.findIndex((x) => x.id === d.id);
+    openDlg(d.id ? '훈련 수정' : '훈련 추가', h`${hid({ id: d.id })}${fld('훈련 이름', 'name', t.name, 'text', 'required autocomplete="off"')}<div class="two">${fld('전체 주차 (선택)', 'steps', t.steps, 'number', 'min="1" max="200"')}${sel('순서', 'pos', Array.from({ length: ts.length + (d.id ? 0 : 1) }, (_, k) => [k, `${k + 1}번째`]), d.id ? i : ts.length)}</div>${foot(d.id && h`<button type="button" class="btn danger" data-act="trainDelAsk" data-id="${d.id}">삭제</button>`)}`, 'train');
+  },
+  trainDelAsk: (d) => { const t = V.get(d.id); openDlg(`‘${t.name}’ 훈련을 삭제할까요?`, h`<p>모든 사람의 이 훈련 수강 기록도 함께 지워지며 되돌릴 수 없습니다.</p><footer><span class="grow"></span><button type="button" class="btn danger" data-act="trainDel" data-id="${d.id}">삭제</button></footer>`, ''); },
+  trainDel: (d) => { V.all('prog').filter((p) => p.tid === d.id).forEach((p) => V.remove(p.id)); V.remove(d.id); closeDlg(); },
+  trainSeed: () => { ['새가족반', '일대일 양육', '제자훈련', '사역훈련'].forEach((name, order) => V.patch(uid('t'), { c: 'training', name, order }, {})); render(); },
+  progForm: (d) => {
+    const t = V.get(d.tid), m = V.get(d.mid), p = M.prog(d.tid, d.mid) || {};
+    openDlg(`${m.name} · ${t.name}`, h`${hid({ tid: d.tid, mid: d.mid })}<fieldset class="radios"><legend>수강 상태</legend>${[['', '미수강'], ['on', '진행 중'], ['done', '수료']].map(([v, l]) => h`<label><input type="radio" name="s" value="${v}" ${(p.s || '') === v ? raw('checked') : ''}><span>${l}</span></label>`)}</fieldset>
+      <div class="two">${fld(`들은 주차${t.steps ? ` (전체 ${t.steps}주)` : ''}`, 'step', p.step, 'number', `min="0" max="${+t.steps || 200}"`)}${fld('수료일', 'date', p.date, 'date')}</div>${txt('메모', 'memo', p.memo)}${foot()}`, 'prog');
+  },
+  atBtn: () => { const t = $('textarea[data-f=body]'); t.focus(); const b = t.value.slice(0, t.selectionStart); t.setRangeText((b && !/\s$/.test(b) ? ' ' : '') + '@', t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input', { bubbles: true })); },
+  doneNote: (d) => V.get(d.id) ? go('n/' + d.id, true) : go(d.type === 'sermon' ? 'sermon' : 'pray', true),
+  delNote: (d) => openDlg('이 글을 삭제할까요?', h`<p>${M.noteName(V.get(d.id))}</p><p>삭제하면 되돌릴 수 없습니다.</p><footer><span class="grow"></span><button type="button" class="btn danger" data-act="delNoteYes" data-id="${d.id}">삭제</button></footer>`, ''),
+  delNoteYes: (d) => { const t = V.get(d.id).type; V.remove(d.id); closeDlg(); go(t === 'sermon' ? 'sermon' : 'pray', true); },
+  pref: (d) => { pref[d.k] = d.k === 'lockMin' ? +d.v : d.v; localStorage[d.k] = d.v; applyTheme(); touchIdle(); render(); },
+  pinForm: () => openDlg('비밀번호 변경', h`<p>이 기기에서 쓰는 숫자 4자리만 바뀝니다.</p>${pin('old', '지금 비밀번호')}${pin2}${foot('', '변경')}`, 'pin'),
+  codeShow: () => openDlg('연결 코드 보기', h`${pin('pin', '비밀번호')}${foot('', '보기')}`, 'codeShow'),
+  codeNew: () => openDlg('연결 코드 새로 만들기', h`<p>예전 코드는 쓸 수 없게 됩니다. 이미 연결된 다른 기기에서는 새 코드를 한 번 넣어야 할 수 있어요.</p>${pin('pin', '비밀번호')}${foot('', '새로 만들기')}`, 'codeNew'),
+  joinForm: () => openDlg('다른 기기의 사랑방과 연결', h`<p>이 기기의 기록은 지워지지 않고 함께 합쳐집니다.</p>${codeField}${pin('pin', '이 기기의 비밀번호')}${foot('', '연결하기')}`, 'join'),
+  backup: async () => { const u = URL.createObjectURL(new Blob([await V.exportFile()], { type: 'application/json' })), a = Object.assign(document.createElement('a'), { href: u, download: `사랑방-백업-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); },
+};
+
+let restoreText = '';
+const int = (v) => v ? +v : '';
+const forms = {
+  unlock: async (d, f) => { try { await V.unlock(d.pin); } catch (e) { f.reset(); f.elements.pin.focus(); throw e; } enter(); },
+  create: async (d) => { const m = badPin(d); if (m) return m; const code = await V.create(d.pin); enter(); codeDlg('연결 코드를 적어 두세요', code); },
+  code: async (d) => { const m = badPin(d); if (m) return m; await V.openWithCode(d.code, d.pin); enter(); toast('이 기기를 연결했습니다.'); },
+  ok: () => closeDlg(), '': () => closeDlg(),
+  member: (d) => {
+    const name = d.name.trim(); if (!name) return '이름을 적어 주세요.';
+    if (!!d.bm !== !!d.bd) return '생일은 월과 일을 함께 골라 주세요.';
+    if (d.bm && !validDate(`2000-${d.bm.padStart(2, '0')}-${d.bd.padStart(2, '0')}`)) return '없는 날짜입니다. 생일을 확인해 주세요.';
+    const id = d.id || uid('m');
+    V.patch(id, { c: 'member' }, { name, by: int(d.by), bm: int(d.bm), bd: int(d.bd), phone: d.phone.trim(), job: d.job.trim(), home: d.home.trim(), joined: d.joined, trait: d.trait.trim() }); closeDlg();
+  },
+  event: (d) => {
+    if (!validDate(d.date)) return '날짜를 골라 주세요.'; if (d.end && d.end < d.date) return '끝나는 날이 시작하는 날보다 빠릅니다.';
+    V.patch(d.id || uid('e'), { c: 'event' }, { type: d.type, mid: d.mid, title: d.title.trim(), date: d.date, time: d.time, end: d.end, memo: d.memo.trim(), yearly: !!d.yearly, done: !!d.done });
+    if (route()[0] === 'cal') { ui.day = d.date; ui.month = d.date.slice(0, 7); } closeDlg();
+  },
+  train: (d) => {
+    const name = d.name.trim(); if (!name) return '훈련 이름을 적어 주세요.';
+    const id = d.id || uid('t'); V.patch(id, { c: 'training', order: 999 }, { name, steps: int(d.steps) });
+    const l = M.trainings().filter((t) => t.id !== id); l.splice(+d.pos, 0, V.get(id)); l.forEach((t, i) => t.order !== i && V.patch(t.id, {}, { order: i })); closeDlg();
+  },
+  prog: (d) => { V.patch(M.progId(d.tid, d.mid), { c: 'prog', tid: d.tid, mid: d.mid }, { s: d.s || '', step: int(d.step), date: d.date, memo: d.memo.trim() }); closeDlg(); },
+  pin: async (d) => { const m = badPin(d); if (m) return m; await V.changePin(d.old, d.pin); closeDlg(); toast('비밀번호를 바꿨습니다.'); },
+  codeShow: async (d) => codeDlg('연결 코드', await V.showCode(d.pin)),
+  codeNew: async (d) => codeDlg('새 연결 코드', await V.newCode(d.pin)),
+  join: async (d) => { await V.join(d.pin, d.code); closeDlg(); toast('연결하고 기록을 합쳤습니다.'); },
+  restore: async (d) => { const n = await V.importFile(restoreText, d.code); restoreText = ''; closeDlg(); toast(n ? `기록 ${n}개를 불러왔습니다.` : '새로 불러올 기록이 없습니다.'); },
+};
+const changes = {
+  prayMid: (el) => { ui.prayMid = el.value; render(); },
+  restore: async (el) => { const f = el.files[0]; el.value = ''; if (!f) return; restoreText = await f.text(); openDlg('백업 불러오기', h`<p>지워진 기록은 되살리고, 더 최근에 고친 기록은 그대로 둡니다.</p>${codeField}${foot('', '불러오기')}`, 'restore'); },
+  startFile: async (el) => { const f = el.files[0]; if (!f) return; try { await V.startFromFile(await f.text()); await gate('code', '백업을 가져왔습니다. 백업할 때의 연결 코드를 입력해 주세요.'); } catch (e) { $('.err', root).textContent = errText(e); } },
+};
+
+// ---------- 이벤트 ----------
+document.addEventListener('click', (e) => {
+  const g = e.target.closest('[data-gate]'); if (g) return gate(g.dataset.gate);
+  const el = e.target.closest('[data-act]'); if (!el || !V.isOpen()) return;
+  acts[el.dataset.act]?.(el.dataset, el);
+});
+document.addEventListener('submit', async (e) => {
+  const f = e.target; e.preventDefault();
+  const b = $('button.pri', f), er = $('.err', f); if (b?.disabled) return;
+  if (b) b.disabled = true; if (er) er.textContent = '';
+  const label = b?.textContent, slow = f.closest('.gate') && setTimeout(() => { b.textContent = '확인하는 중…'; }, 150);
+  try { const m = await forms[f.dataset.form](Object.fromEntries(new FormData(f)), f); if (m && er) er.textContent = m; }
+  catch (x) { if (er?.isConnected) er.textContent = errText(x); else toast(errText(x)); }
+  clearTimeout(slow); if (b?.isConnected) { b.disabled = false; b.textContent = label; }
+});
+document.addEventListener('change', (e) => { const c = e.target.dataset?.change; if (c) changes[c](e.target); });
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if ('pin' in el.dataset) {
+    const v = el.value.replace(/\D/g, ''); if (v !== el.value) el.value = v;
+    if (v.length === 4 && el.form.dataset.form === 'unlock') el.form.requestSubmit();
+    return;
+  }
+  if (el.dataset.live) { ui[el.dataset.live] = el.value; $('#list').innerHTML = el.dataset.live === 'q' ? h`${W.prayList()}` : h`${W.sermonList()}`; return; }
+  if (el.matches('textarea')) grow(el);
+  if (!el.dataset.scope || !V.isOpen()) return;
+  if (el.type === 'date' && !validDate(el.value)) return;
+  save(el, { [el.dataset.f]: el.value });
+  const s = $('#saved'); if (s) s.textContent = '저장 중…';
+  if (el.hasAttribute('data-mention')) mention(el);
+});
+function save(el, p) {
+  const [k, a, b] = el.dataset.scope.split('|');
+  if (k === 'week') return M.patchWeek(a, b, p);
+  const isNew = !V.get(a);
+  const r = V.patch(a, isNew ? draft || {} : {}, p);
+  if (isNew && route()[0] === 'new') { history.replaceState(null, '', `#/n/${a}/edit`); curHash = location.hash; }
+  return r;
+}
+
+// ---------- @ 불러오기 ----------
+let mt = null, mItems = [], mi = 0;
+function closeMenu() { menu.hidden = true; mt = null; }
+const recOf = (el) => { const [k, a, b] = el.dataset.scope.split('|'); return k === 'week' ? M.week(a, b) : V.get(a); };
+function mention(t) {
+  const before = t.value.slice(0, t.selectionStart), x = before.match(/(?:^|[^A-Za-z0-9])@([^\n@]{0,30})$/), links = recOf(t)?.links || [];
+  if (!x || links.some((l) => x[1].startsWith(l.label))) return closeMenu();
+  const q = x[1].trim().toLowerCase(), self = t.dataset.scope.split('|')[1];
+  const S = M.notes(['sermon']).filter((n) => n.id !== self && (!q || `${M.noteName(n)} ${n.ref || ''} ${sd(n.date)}`.toLowerCase().includes(q))).slice(0, 8).map((n) => ({ t: 'sermon', id: n.id, label: M.noteName(n).replace(/[\n@]/g, ' '), sub: [`설교 · ${sd(n.date)}`, n.ref].filter(Boolean).join(' · '), date: n.date }));
+  const P = M.members().filter((m) => !q || m.name.toLowerCase().includes(q)).slice(0, q ? 8 : 4).map((m) => ({ t: 'member', id: m.id, label: m.name, sub: '사랑방원' }));
+  mItems = [...S, ...P];
+  if (!mItems.length && q) return closeMenu();
+  mt = t; mi = 0; menu.dataset.len = x[1].length + 1; drawMenu(); place(t);
+}
+function drawMenu() {
+  menu.innerHTML = mItems.length ? h`${mItems.map((m, i) => h`<button type="button" role="option" aria-selected="${String(i === mi)}" data-i="${i}"><strong>${m.label}</strong><small>${m.sub}</small></button>`)}` : h`<p>불러올 설교가 없습니다. 설교 탭에서 먼저 정리해 주세요.</p>`;
+  menu.hidden = false; $('[aria-selected=true]', menu)?.scrollIntoView({ block: 'nearest' });
+}
+function place(t) {
+  const c = getComputedStyle(t), m = document.createElement('div');
+  for (const k of ['font', 'letterSpacing', 'lineHeight', 'padding', 'border', 'boxSizing', 'wordBreak', 'overflowWrap']) m.style[k] = c[k];
+  Object.assign(m.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap', width: t.offsetWidth + 'px' });
+  m.textContent = t.value.slice(0, t.selectionStart); const s = document.createElement('span'); s.textContent = '.'; m.append(s); document.body.append(m);
+  const r = t.getBoundingClientRect(), w = Math.min(340, innerWidth - 24), y = r.top + s.offsetTop - t.scrollTop, lh = s.offsetHeight + 6;
+  const left = Math.max(12, Math.min(r.left + s.offsetLeft - 12, innerWidth - w - 12)); m.remove();
+  const vh = visualViewport?.height || innerHeight, hgt = menu.offsetHeight;
+  Object.assign(menu.style, { width: w + 'px', left: left + scrollX + 'px', top: (y + lh + hgt > vh && y > hgt ? y - hgt - 4 : y + lh) + scrollY + 'px' });
+}
+function pick(i) {
+  const it = mItems[i], t = mt; if (!it || !t) return;
+  const links = [...(recOf(t)?.links || [])]; let label = it.label;
+  const clash = links.find((l) => l.label === label && l.id !== it.id); if (clash) label += it.date ? ` (${sd(it.date)})` : ' ';
+  if (!links.some((l) => l.id === it.id && l.label === label)) links.push({ t: it.t, id: it.id, label });
+  const end = t.selectionStart; t.setRangeText(`@${label} `, end - +menu.dataset.len, end, 'end');
+  save(t, { [t.dataset.f]: t.value, links }); grow(t); closeMenu(); t.focus();
+}
+menu.addEventListener('pointerdown', (e) => e.preventDefault());
+menu.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b) pick(+b.dataset.i); });
+document.addEventListener('keydown', (e) => {
+  if (menu.hidden || e.isComposing || e.target !== mt) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (mItems.length) { mi = (mi + (e.key === 'ArrowDown' ? 1 : -1) + mItems.length) % mItems.length; drawMenu(); } }
+  else if ((e.key === 'Enter' || e.key === 'Tab') && mItems.length) { e.preventDefault(); pick(mi); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeMenu(); }
+});
+document.addEventListener('focusout', (e) => { if (e.target === mt) closeMenu(); });
+
+// ---------- 자동 잠금 · 동기화 시점 ----------
+let lastUse = Date.now(); const touchIdle = () => { lastUse = Date.now(); };
+for (const t of ['pointerdown', 'keydown', 'wheel', 'touchmove']) addEventListener(t, touchIdle, { passive: true });
+const idleCheck = () => { if (V.isOpen() && Date.now() - lastUse > pref.lockMin * 60000) { lock(); return true; } };
+setInterval(() => { if (!idleCheck() && V.isOpen() && document.visibilityState === 'visible') V.resume(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!V.isOpen()) return; if (document.visibilityState === 'hidden') { V.flush().catch(() => {}); V.resume(); } else if (!idleCheck()) V.resume(); });
+addEventListener('online', () => V.resume()); addEventListener('pagehide', () => { V.flush().catch(() => {}); });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!crypto?.subtle) root.textContent = '이 앱은 https 주소에서 열어야 합니다.'; else gate();

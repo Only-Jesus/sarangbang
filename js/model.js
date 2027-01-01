@@ -1,0 +1,67 @@
+// 사랑방 도메인: 기록 종류와 계산
+import * as V from './vault.js';
+import { iso, ymd, parse, today, addDays, sundayOf, validDate, sd } from './util.js';
+
+export const HEART = ['힘듦', '지침', '보통', '좋음', '기쁨'];
+export const SPIRIT = ['메마름', '약함', '보통', '회복', '충만'];
+export const EVENT = { one: '원투원', birth: '생일', grad: '졸업', church: '행사', etc: '기타' };
+export const NOTE = {
+  pulpit: { name: '강단기도', title: '기도 주제문', body: '기도 내용 정리' },
+  medit: { name: '개인 묵상', title: '제목', body: '묵상 내용' },
+  thought: { name: '기도 중 생각', title: '제목', body: '사랑방을 위해 기도하며 든 생각' },
+  sermon: { name: '주일 설교', title: '설교 제목', body: '말씀 정리' },
+};
+export const CARE_WEEKS = 2;
+
+const byName = (a, b) => a.name.localeCompare(b.name, 'ko');
+export const members = () => V.all('member').filter((m) => !m.archived).sort(byName);
+export const archived = () => V.all('member').filter((m) => m.archived).sort(byName);
+export const weekId = (date, mid) => `w-${date}-${mid}`;
+export const week = (date, mid) => V.get(weekId(date, mid));
+export const patchWeek = (date, mid, p) => V.patch(weekId(date, mid), { c: 'week', date, mid }, p);
+export const weeksOf = (mid) => V.all('week').filter((w) => w.mid === mid).sort((a, b) => b.date.localeCompare(a.date));
+export const hasText = (w) => !!(w.prayer || w.memo || w.heartT || w.spiritT || w.heart || w.spirit);
+
+// 연속 결석: 예배 출석을 표시한 주만 센다. 표시하지 않은 주는 건너뛴다.
+export function absence(mid) {
+  const ws = weeksOf(mid).filter((w) => w.worship && w.date <= today());
+  const i = ws.findIndex((w) => w.worship === 'y');
+  return { n: i < 0 ? ws.length : i, last: i < 0 ? null : ws[i].date };
+}
+export const careList = () => members().map((m) => ({ m, ...absence(m.id) })).filter((x) => x.n >= CARE_WEEKS).sort((a, b) => b.n - a.n);
+
+export const trainings = () => V.all('training').sort((a, b) => a.order - b.order);
+export const progId = (tid, mid) => `p-${tid}-${mid}`;
+export const prog = (tid, mid) => V.get(progId(tid, mid));
+export const progText = (t, p) => p?.s === 'done' ? '수료' : p?.s === 'on' ? (p.step ? `${p.step}${t.steps ? '/' + t.steps : ''}주` : '진행 중') : '';
+
+export const notes = (types) => V.all('note').filter((n) => types.includes(n.type)).sort((a, b) => b.date.localeCompare(a.date) || b.u - a.u);
+export const noteName = (n) => n.title?.trim() || `${sd(n.date)} ${NOTE[n.type].name}`;
+export const mentions = (id) => [...V.all('note'), ...V.all('week')].filter((r) => r.links?.some((l) => l.id === id && [r.body, r.apply, r.prayer, r.memo, r.heartT, r.spiritT].some((t) => t?.includes('@' + l.label))))
+  .sort((a, b) => b.date.localeCompare(a.date));
+
+// 기간 안의 모든 일정 (생일 자동 포함)
+export function agenda(from, to) {
+  const out = [], y0 = +from.slice(0, 4), y1 = +to.slice(0, 4);
+  const names = Object.fromEntries(V.all('member').map((m) => [m.id, m.name]));
+  const onYear = (y, m, d) => { const s = ymd(y, m, d); return validDate(s) ? s : iso(new Date(y, m, 0)); };
+  for (const m of members()) if (m.bm && m.bd) for (let y = y0; y <= y1; y++) {
+    const date = onYear(y, m.bm, m.bd);
+    if (date >= from && date <= to) out.push({ date, type: 'birth', title: `${m.name} 생일`, mid: m.id, auto: true });
+  }
+  for (const e of V.all('event')) {
+    const len = e.end && e.end > e.date ? Math.min(60, Math.round((parse(e.end) - parse(e.date)) / 864e5)) : 0;
+    const base = { type: e.type, title: e.title || [names[e.mid], EVENT[e.type]].filter(Boolean).join(' '), mid: e.mid, who: names[e.mid], id: e.id, time: e.time, memo: e.memo, done: e.done, end: e.yearly ? '' : e.end };
+    const starts = e.yearly ? [] : [e.date];
+    if (e.yearly) for (let y = Math.max(y0 - 1, +e.date.slice(0, 4)); y <= y1; y++) starts.push(onYear(y, +e.date.slice(5, 7), +e.date.slice(8)));
+    for (const s of starts) for (let i = 0; i <= len; i++) { const date = addDays(s, i); if (date >= from && date <= to) out.push({ ...base, date }); }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '') || a.title.localeCompare(b.title, 'ko'));
+}
+
+export function purgeMember(mid) {
+  for (const c of ['week', 'prog', 'event']) for (const r of V.all(c)) if (r.mid === mid) V.remove(r.id);
+  V.remove(mid);
+}
+
+export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', q: '', qs: '', moreWeeks: false };

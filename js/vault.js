@@ -1,0 +1,336 @@
+// 기록 보관함: 기기 저장(IndexedDB, 암호문) + 동기화(Firebase REST, 암호문)
+import { CONFIG } from './config.js';
+import * as C from './crypto.js';
+
+export class VaultError extends Error { constructor(code, wait) { super(code); this.code = code; this.wait = wait; } }
+const fail = (c, wait) => { throw new VaultError(c, wait); };
+export const cloudOn = () => !!(CONFIG.apiKey && CONFIG.databaseURL);
+
+// ---------- 기기 저장 ----------
+let dbp;
+const idb = () => dbp ||= new Promise((ok, no) => {
+  const r = indexedDB.open('sarangbang', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+const kv = async (mode, fn) => {
+  const db = await idb();
+  return new Promise((ok, no) => {
+    const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
+    t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error);
+  });
+};
+const load = (key = 'vault') => kv('readonly', (s) => s.get(key));
+const store = (v, key = 'vault') => kv('readwrite', (s) => s.put(v, key));
+const locked = (fn) => navigator.locks ? navigator.locks.request('sarangbang-vault', fn) : fn();
+
+// ---------- 상태 ----------
+let S = null;            // { dek, header, pin, recs, cred: { code, sec, prev }, rev, dirty, stamp, edits }
+let cloud = null;        // { uid, idToken, refreshToken, exp }
+let status = 'local';    // local | syncing | synced | offline | auth | error
+const subs = new Set();
+export const on = (fn) => subs.add(fn);
+const emit = (type) => subs.forEach((f) => f(type));
+const setStatus = (s) => { if (s !== status) { status = s; emit('status'); } };
+export const getStatus = () => status;
+export const isOpen = () => !!S;
+export const exists = async () => !!(await load());
+export const localState = async () => { const v = await load(); return !v ? 'none' : v.pin ? 'pin' : 'code'; };
+
+export const get = (id) => { const r = S?.recs[id]; return r && !r.del ? r : null; };
+export const all = (c) => S ? Object.values(S.recs).filter((r) => r.c === c && !r.del) : [];
+
+function touch(rec) {
+  const old = S.recs[rec.id];
+  rec.u = Math.max(Date.now(), (old?.u || 0) + 1);
+  S.recs[rec.id] = rec; S.dirty = true; S.edits++;
+  schedule();
+}
+export function patch(id, defaults, p) { touch({ ...defaults, ...(get(id) || {}), ...p, id }); return get(id); }
+export function remove(id) { const r = get(id); if (r) touch({ id, c: r.c, del: true }); }
+
+function merge(recs) {
+  let changed = false;
+  for (const r of Object.values(recs)) {
+    const mine = S.recs[r.id];
+    if (!mine || r.u > mine.u) { S.recs[r.id] = r; changed = true; }
+  }
+  return changed;
+}
+
+// ---------- 저장 ----------
+let saveT, syncT;
+const bc = 'BroadcastChannel' in self ? new BroadcastChannel('sarangbang') : null;
+if (bc) bc.onmessage = () => { if (S) persist(true).catch(() => {}); };
+
+function schedule() {
+  clearTimeout(saveT); saveT = setTimeout(() => persist().catch(() => emit('savefail')), 400);
+  clearTimeout(syncT); syncT = setTimeout(() => syncNow(), 2500);
+}
+function persist(readOnly = false) {
+  const s = S;
+  return locked(async () => {
+    const cur = await load();
+    if (S !== s || !s) return;
+    if (cur && cur.stamp !== s.stamp) {       // 같은 기기의 다른 탭이 저장한 내용 합치기
+      let data = null;
+      try { data = await C.openJson(s.dek, cur); } catch { /* 다른 보관함 */ }
+      if (S !== s) return;
+      if (data) {
+        const changed = merge(data.recs);
+        if ((cur.header.at || 0) > (s.header.at || 0)) { s.header = cur.header; s.cred = data.cred; }
+        if (!s.pinNew) s.pin = cur.pin;
+        s.rev = Math.max(s.rev, cur.rev); s.dirty ||= cur.dirty; s.stamp = cur.stamp;
+        if (changed) emit('data');
+      }
+    }
+    if (readOnly) return;
+    const box = await C.sealJson(s.dek, { recs: s.recs, cred: s.cred });
+    const stamp = crypto.randomUUID();
+    await store({ header: s.header, pin: s.pin, ...box, rev: s.rev, dirty: s.dirty, stamp });
+    s.stamp = stamp; s.pinNew = false; bc?.postMessage(1); emit('saved');
+  });
+}
+export async function flush() { clearTimeout(saveT); if (S) await persist(); }
+
+// ---------- 서버 통신 ----------
+const ID = CONFIG.authBase || 'https://identitytoolkit.googleapis.com';
+const TOK = CONFIG.tokenBase || 'https://securetoken.googleapis.com';
+async function req(url, opt) {
+  let r; try { r = await fetch(url, { cache: 'no-store', referrerPolicy: 'strict-origin-when-cross-origin', ...opt }); } catch { fail('OFFLINE'); }
+  let j = null; try { j = await r.json(); } catch { /* 빈 응답 */ }
+  if (r.ok) return j;
+  const m = typeof j?.error === 'string' ? j.error : j?.error?.message || '';
+  if (r.status >= 500) fail('OFFLINE');
+  if (/EMAIL_NOT_FOUND|INVALID_PASSWORD|INVALID_LOGIN_CREDENTIALS/.test(m)) fail('BADLOGIN');
+  if (/EMAIL_EXISTS/.test(m)) fail('EMAIL_EXISTS');
+  if (/TOO_MANY_ATTEMPTS/.test(m)) fail('TOOMANY');
+  if (/TOKEN_EXPIRED|INVALID_REFRESH_TOKEN|USER_NOT_FOUND|USER_DISABLED|INVALID_ID_TOKEN/.test(m)) fail('RELOGIN');
+  if (r.status === 401 || r.status === 403) fail('DENIED');
+  console.error('동기화 서버 응답', r.status, m);
+  fail('SERVER');
+}
+const jpost = (b) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+const setSession = (j) => { cloud = { uid: j.localId || cloud.uid, idToken: j.idToken, refreshToken: j.refreshToken, exp: Date.now() + (+j.expiresIn - 120) * 1000 }; };
+const account = async (op, body) => setSession(await req(`${ID}/v1/accounts:${op}?key=${encodeURIComponent(CONFIG.apiKey)}`, jpost({ ...body, returnSecureToken: true })));
+const signIn = (sec) => account('signInWithPassword', { email: CONFIG.account, password: sec });
+const signUp = (sec) => account('signUp', { email: CONFIG.account, password: sec });
+async function token() {
+  if (Date.now() > cloud.exp) {
+    const j = await req(`${TOK}/v1/token?key=${encodeURIComponent(CONFIG.apiKey)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: cloud.refreshToken }),
+    });
+    setSession({ localId: j.user_id, idToken: j.id_token, refreshToken: j.refresh_token, expiresIn: j.expires_in });
+  }
+  return cloud.idToken;
+}
+const dbUrl = async (sub = '') => `${CONFIG.databaseURL.replace(/\/$/, '')}/vaults/${cloud.uid}${sub}.json?auth=${encodeURIComponent(await token())}`;
+async function pullAll() {
+  const r = await req(await dbUrl());
+  return r ? { ...r, header: JSON.parse(r.header) } : null;
+}
+
+// ---------- 동기화 ----------
+let running = null, queued = null;
+export function syncNow() {
+  if (!S || !cloud) return Promise.resolve();
+  if (running) return queued ||= running.then(() => { queued = null; return syncNow(); });
+  running = doSync().finally(() => { running = null; });
+  return running;
+}
+async function doSync() {
+  const s = S; setStatus('syncing');
+  try {
+    for (let i = 0; i < 5; i++) {
+      let rev;
+      try { rev = (await req(await dbUrl('/rev'))) || 0; } catch (e) {
+        if (e.code !== 'DENIED') throw e;
+        cloud.exp = 0; rev = (await req(await dbUrl('/rev'))) || 0;   // 로그인 만료 여부를 다시 확인
+      }
+      if (S !== s) return;
+      if (rev !== s.rev && rev > 0) {
+        const remote = await pullAll();
+        let data;
+        try { data = await C.openJson(s.dek, remote); } catch { fail('RELOGIN'); }
+        if (S !== s) return;
+        const mineNewer = Object.values(s.recs).some((r) => !data.recs[r.id] || data.recs[r.id].u < r.u);
+        const changed = merge(data.recs);
+        if ((remote.header.at || 0) >= (s.header.at || 0)) { s.header = remote.header; if (data.cred) s.cred = data.cred; } else s.dirty = true;
+        s.rev = remote.rev; s.dirty ||= mineNewer;
+        await persist();
+        if (changed) emit('data');
+      } else if (rev === 0) { s.rev = 0; s.dirty = true; }
+      if (!s.dirty) break;
+      const edits = s.edits;
+      const box = await C.sealJson(s.dek, { recs: s.recs, cred: s.cred });
+      const next = s.rev + 1;
+      try {
+        await req(await dbUrl(), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev: next, at: Date.now(), header: JSON.stringify(s.header), ...box }) });
+      } catch (e) {
+        if (e.code === 'DENIED' && i < 4) continue;   // 그 사이 다른 기기가 저장함 → 다시 받아 합친다
+        throw e;
+      }
+      if (S !== s) return;
+      s.rev = next; s.dirty = s.edits !== edits;
+      await persist();
+      if (!s.dirty) break;
+    }
+    if (S === s) setStatus('synced');
+  } catch (e) {
+    if (S !== s) return;
+    setStatus(e.code === 'OFFLINE' ? 'offline' : e.code === 'RELOGIN' ? 'auth' : 'error');
+    if (!(e instanceof VaultError)) console.error(e);
+  }
+}
+// 저장된 로그인 비밀로 접속한다. 코드를 바꾸다 끊긴 경우(prev)도 여기서 이어서 끝낸다.
+async function connect() {
+  const s = S; if (!cloudOn() || !s?.cred) return;
+  setStatus('syncing');
+  try {
+    const { sec, prev } = s.cred;
+    try { await signIn(sec); } catch (e) {
+      if (e.code !== 'BADLOGIN') throw e;
+      let old = false;
+      if (prev) { try { await signIn(prev); old = true; } catch (x) { if (x.code !== 'BADLOGIN') throw x; } }
+      if (old) await account('update', { idToken: cloud.idToken, password: sec }); else await signUp(sec);
+    }
+    if (S !== s) { cloud = null; return; }
+    if (prev) { s.cred = { code: s.cred.code, sec }; s.dirty = true; s.edits++; await persist(); }
+    await syncNow();
+  } catch (e) {
+    if (S !== s) return;
+    cloud = null;
+    setStatus(e.code === 'OFFLINE' ? 'offline' : e.code === 'EMAIL_EXISTS' ? 'auth' : 'error');
+  }
+}
+export const resume = () => cloud ? syncNow() : S && status !== 'auth' && status !== 'syncing' ? connect() : Promise.resolve();
+
+// ---------- 숫자 4자리 ----------
+export const PIN = /^\d{4}$/;
+async function deviceKey() {
+  let k = await load('device');
+  if (!k) { k = await C.newDeviceKey(); await store(k, 'device'); }
+  return k;
+}
+// 5번 틀리면 1분, 그 뒤로는 틀릴 때마다 두 배(최대 1시간) 기다린다.
+async function openPin(box, pin) {
+  const t = (await load('tries')) || { n: 0, until: 0 };
+  if (Date.now() < t.until) fail('WAIT', t.until - Date.now());
+  try {
+    const dek = await C.pinOpen(box, pin, await deviceKey());
+    if (t.n) await store({ n: 0, until: 0 }, 'tries');
+    return dek;
+  } catch {
+    const n = t.n + 1, wait = n < 5 ? 0 : Math.min(3600e3, 60e3 * 2 ** (n - 5));
+    await store({ n, until: wait ? Date.now() + wait : 0 }, 'tries');
+    return wait ? fail('WAIT', wait) : fail('BADPIN');
+  }
+}
+async function setPin(pin) {
+  S.pin = await C.pinSeal(S.dek, pin, await deviceKey()); S.pinNew = true;
+  await store({ n: 0, until: 0 }, 'tries');
+}
+
+// ---------- 열기 · 잠그기 ----------
+const open = (dek, header, data, v = {}) => { S = { dek, header, pin: v.pin, recs: data.recs || {}, cred: data.cred, rev: v.rev || 0, dirty: !!v.dirty, stamp: v.stamp, edits: 0 }; };
+const shut = () => { clearTimeout(saveT); clearTimeout(syncT); S = null; cloud = null; status = 'local'; };
+const makeCred = async (code) => ({ code: C.showCode(code), sec: await C.authSecret(code, CONFIG.account) });
+
+export async function create(pin) {
+  if (await exists()) fail('EXISTS');
+  const dek = C.newDek(), { code, header } = await C.withCode({}, dek), cred = await makeCred(code);
+  open(dek, header, { recs: {}, cred }, { dirty: true });
+  try {
+    await setPin(pin);
+    await persist();                          // 코드를 먼저 기기에 남긴 뒤 서버 계정을 만든다
+    if (cloudOn()) await signUp(cred.sec);
+  } catch (e) {
+    shut(); await kv('readwrite', (s) => s.delete('vault'));
+    fail(e.code === 'EMAIL_EXISTS' ? 'EXISTS' : e.code || 'UNKNOWN');
+  }
+  setStatus('local'); syncNow();
+  return code;
+}
+export async function unlock(pin) {
+  const v = await load(); if (!v?.pin) fail('NOLOCAL');
+  const dek = await openPin(v.pin, pin);
+  open(dek, v.header, await C.openJson(dek, v), v);
+  setStatus('local'); connect();
+}
+// 새 기기 연결, 4자리를 잊었을 때, 백업 파일로 시작할 때
+export async function openWithCode(code, pin) {
+  const v = await load();
+  let dek = null;
+  if (v) { try { dek = await C.dekByCode(v.header, code); } catch { /* 다른 코드 */ } }
+  if (dek) {
+    const data = await C.openJson(dek, v);
+    open(dek, v.header, { ...data, cred: data.cred || await makeCred(code) }, v);
+    await setPin(pin); await persist(); setStatus('local'); connect();
+    return;
+  }
+  if (!cloudOn()) fail('BADCODE');
+  const r = await fetchByCode(code);
+  let mine = null;
+  if (v) { try { mine = await C.openJson(r.dek, v); } catch { await store(v, 'vault-old-' + Date.now()); } }
+  open(r.dek, r.header, { ...r.data, cred: r.cred }, { rev: r.rev, stamp: v?.stamp });
+  if (mine) { merge(mine.recs); S.dirty = !!v.dirty; }
+  await setPin(pin); await persist(); setStatus('synced'); syncNow();
+}
+async function fetchByCode(code) {
+  const cred = await makeCred(code);
+  try { await signIn(cred.sec); } catch (e) { fail(e.code === 'BADLOGIN' ? 'BADCODE' : e.code); }
+  try {
+    const remote = await pullAll(); if (!remote) fail('NOVAULT');
+    const dek = await C.dekByCode(remote.header, code);
+    return { dek, header: remote.header, rev: remote.rev, cred, data: await C.openJson(dek, remote) };
+  } catch (e) { cloud = null; throw e; }
+}
+// 열려 있는 이 기기의 기록을, 다른 기기에서 쓰는 사랑방에 합친다
+export async function join(pin, code) {
+  await openPin(S.pin, pin);
+  const r = await fetchByCode(code);
+  merge(r.data.recs);
+  Object.assign(S, { dek: r.dek, header: r.header, cred: r.cred, rev: r.rev, dirty: true, stamp: null }); S.edits++;
+  await setPin(pin); await persist(); emit('data'); await syncNow();
+}
+export async function lock() { try { await flush(); } finally { shut(); } }
+
+export async function changePin(old, pin) { await openPin(S.pin, old); await setPin(pin); await persist(); }
+export async function showCode(pin) { await openPin(S.pin, pin); return S.cred.code; }
+export async function newCode(pin) {
+  await openPin(S.pin, pin);
+  if (cloudOn()) { if (!cloud) fail('OFFLINE'); await syncNow(); if (status !== 'synced') fail('OFFLINE'); }
+  const { code, header } = await C.withCode(S.header, S.dek);
+  S.cred = { ...await makeCred(code), ...(cloudOn() ? { prev: S.cred.sec } : {}) };
+  S.header = header; S.dirty = true; S.edits++;
+  await persist(); await connect();
+  return code;
+}
+
+// ---------- 백업 ----------
+export async function exportFile() {
+  await flush(); const v = await load();
+  return JSON.stringify({ app: 'sarangbang', v: 2, header: v.header, iv: v.iv, ct: v.ct });
+}
+function readFile(text) {
+  let f; try { f = JSON.parse(text); } catch { fail('BADFILE'); }
+  if (f?.app !== 'sarangbang' || !f.header || !f.ct) fail('BADFILE');
+  return f;
+}
+export async function startFromFile(text) {
+  const f = readFile(text); if (await exists()) fail('EXISTS');
+  await store({ header: f.header, iv: f.iv, ct: f.ct, rev: 0, dirty: true, stamp: crypto.randomUUID() });
+}
+export async function importFile(text, code) {
+  const f = readFile(text);
+  let dek; try { dek = await C.dekByCode(f.header, code); } catch { fail('BADCODE'); }
+  const { recs } = await C.openJson(dek, f);
+  let n = 0;
+  for (const r of Object.values(recs)) {
+    if (r.del) continue;
+    const mine = S.recs[r.id];
+    if (!mine || mine.del || r.u > mine.u) { touch({ ...r }); n++; }   // 지워진 기록은 되살리고, 더 최신인 기록은 둔다
+  }
+  emit('data'); return n;
+}
