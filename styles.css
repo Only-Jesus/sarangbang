@@ -93,3 +93,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px;padding:6px 0}d
 .late{color:var(--danger)}.acts{display:flex;align-items:center;gap:6px;flex:none}.care-row .tag{margin:0 0 0 4px}
 .todo{margin-bottom:14px}.fold{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:32px;background:none;border:0;padding:0;text-align:left;color:inherit}.fold h2 b{color:var(--accent);margin:0 8px 0 2px}.fold .i{transition:transform .15s}.fold[aria-expanded=true] .i{transform:rotate(90deg)}.fold[aria-expanded=true]{margin-bottom:8px}.todo .group{border-top:1px solid var(--line);padding:10px 0 2px}.todo .group .chips{margin:8px 0 6px}
 @media(max-width:760px){.care .care-row{flex-wrap:wrap}.care .care-row>a:first-child{flex-basis:100%}}
+.wkbtn{background:none;border:0;color:inherit;text-align:center;min-width:104px;min-height:44px;padding:2px 6px;border-radius:12px}.wkbtn:hover{background:var(--soft)}.wkbtn small{display:flex;align-items:center;justify-content:center;gap:2px}.wkbtn .i{width:14px;height:14px}
+.sundays{display:grid;gap:8px}.sundays button{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:52px;padding:8px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);color:inherit;text-align:left}.sundays [aria-pressed=true]{border-color:var(--accent);background:var(--asoft)}.sundays .tag{margin:0 0 0 4px}
+.whybox{border:1px solid var(--line2);border-radius:12px;padding:2px 12px 12px;margin-top:12px;background:var(--dsoft)}.whybox .chips{margin-bottom:8px}.whybox h3 small{font-weight:400}
+@media(max-width:400px){.head .wkbtn{min-width:0;padding:2px}}
+/* 휴대폰에서 글을 쓰는 동안에는 아래 메뉴가 쓰는 줄을 가리지 않게 숨긴다 */
+@media(max-width:760px){html{scroll-padding-bottom:24px}#app:has(#view textarea:focus) .tabs{display:none}}

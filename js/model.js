@@ -20,7 +20,9 @@ export const weekId = (date, mid) => `w-${date}-${mid}`;
 export const week = (date, mid) => V.get(weekId(date, mid));
 export const patchWeek = (date, mid, p) => V.patch(weekId(date, mid), { c: 'week', date, mid }, p);
 export const weeksOf = (mid) => V.all('week').filter((w) => w.mid === mid).sort((a, b) => b.date.localeCompare(a.date));
-export const hasText = (w) => !!(w.prayer || w.memo || w.heartT || w.spiritT || w.heart || w.spirit);
+// 결석 사유는 예배와 사랑방을 모두 결석한 주에만 적는다
+export const bothOut = (w) => w?.worship === 'n' && w?.group === 'n';
+export const hasText = (w) => !!((bothOut(w) && (w.why || w.whyT)) || w.prayer || w.memo || w.heartT || w.spiritT || w.heart || w.spirit);
 
 // 날짜별로 쌓이는 메모
 export const MEMO = { pray: '기도', faith: '신앙 · 영성', etc: '메모' };
@@ -44,7 +46,9 @@ export const WHY = { work: '근무 · 학업', health: '건강', away: '여행 �
 export const cares = (mid) => V.all('care').filter((x) => x.mid === mid).sort((a, b) => b.date.localeCompare(a.date) || b.u - a.u);
 // log: 마지막으로 출석한 뒤에 연락한 기록 가운데 가장 최근 것
 export const careList = () => members().map((m) => ({ m, ...absence(m.id) })).filter((x) => x.n >= CARE_WEEKS).sort((a, b) => b.n - a.n)
-  .map((x) => ({ ...x, log: cares(x.m.id).find((c) => !x.last || c.date > x.last) }));
+  .map((x) => { const log = cares(x.m.id).find((c) => !x.last || c.date > x.last); return { ...x, log, why: recentWhy(x.m.id, x.last) || log?.why }; });
+// 마지막 출석 뒤 주간 기록에 적은 결석 사유
+export function recentWhy(mid, last = absence(mid).last) { return weeksOf(mid).find((w) => w.date <= today() && (!last || w.date > last) && bothOut(w) && w.why)?.why || ''; }
 
 // 이번 주 할 일: 오늘부터 7일
 export const prayedIn = (mid, week) => prayers(mid).filter((x) => x.k !== 'note' && sundayOf(x.date) === week);
@@ -65,7 +69,7 @@ export const progText = (t, p) => p?.s === 'done' ? '수료' : p?.s === 'on' ? (
 
 export const notes = (types) => V.all('note').filter((n) => types.includes(n.type)).sort((a, b) => b.date.localeCompare(a.date) || b.u - a.u);
 export const noteName = (n) => n.title?.trim() || `${sd(n.date)} ${NOTE[n.type].name}`;
-export const mentions = (id) => [...V.all('note'), ...V.all('week')].filter((r) => r.links?.some((l) => l.id === id && [r.body, r.apply, r.prayer, r.memo, r.heartT, r.spiritT].some((t) => t?.includes('@' + l.label))))
+export const mentions = (id) => [...V.all('note'), ...V.all('week')].filter((r) => r.links?.some((l) => l.id === id && [r.body, r.apply, r.prayer, r.memo, r.heartT, r.spiritT, r.whyT].some((t) => t?.includes('@' + l.label))))
   .sort((a, b) => b.date.localeCompare(a.date));
 
 // 기간 안의 모든 일정 (생일 자동 포함)

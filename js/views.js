@@ -12,7 +12,7 @@ const P = {
   gear: '<path d="M4 7.500h9M17 7.500h3M4 16.500h3M11 16.500h9"/><circle cx="15" cy="7.500" r="2"/><circle cx="9" cy="16.500" r="2"/>',
   lock: '<rect x="5.500" y="10.500" width="13" height="9.500" rx="2.500"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/>',
   left: '<path d="m14.500 5.500-6.500 6.500 6.500 6.500"/>', right: '<path d="m9.500 5.500 6.500 6.500-6.500 6.500"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>', phone: '<path d="M6 4h3.500l1.500 4.500-2 1.500a11 11 0 0 0 5 5l1.500-2L20 14.500V18a2 2 0 0 1-2 2A14 14 0 0 1 4 6a2 2 0 0 1 2-2z"/>',
+  down: '<path d="m5.500 9.500 6.500 6.500 6.500-6.500"/>', plus: '<path d="M12 5v14M5 12h14"/>', phone: '<path d="M6 4h3.500l1.500 4.500-2 1.500a11 11 0 0 0 5 5l1.500-2L20 14.500V18a2 2 0 0 1-2 2A14 14 0 0 1 4 6a2 2 0 0 1 2-2z"/>',
   msg: '<path d="M4 6.500A2.500 2.500 0 0 1 6.500 4h11A2.500 2.500 0 0 1 20 6.500v7a2.500 2.500 0 0 1-2.500 2.500H11l-5 4v-4a2 2 0 0 1-2-2z"/>',
   edit: '<path d="M5 19h3.500L19 8.500 15.500 5 5 15.500z"/>', check: '<path d="m5 12.500 4.500 4.500L19 7.500"/>', search: '<circle cx="11" cy="11" r="6"/><path d="m15.500 15.500 4 4"/>',
   copy: '<rect x="8.500" y="8.500" width="11" height="11" rx="2.500"/><path d="M15.500 8.500v-2A2 2 0 0 0 13.500 4.500h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
@@ -42,10 +42,10 @@ const seg = (date, m, field, label) => {
     <button data-act="att" data-mid="${m.id}" data-f="${field}" data-v="n" aria-pressed="${String(v === 'n')}" class="no">결석</button></div></div>`;
 };
 const weekNav = () => {
-  const cur = sundayOf(today());
+  const n = daysBetween(sundayOf(today()), ui.week) / 7;
   return h`<div class="weeknav"><button class="ib" data-act="week" data-d="-7" aria-label="이전 주">${icon('left')}</button>
-  <div><strong>${md(ui.week)} 주일</strong><small>${ui.week === cur ? '이번 주' : ui.week > cur ? '다가오는 주' : `${daysBetween(ui.week, cur) / 7}주 전`}</small></div>
-  <button class="ib" data-act="week" data-d="7" aria-label="다음 주" ${ui.week > cur ? raw('disabled') : ''}>${icon('right')}</button></div>`;
+  <button class="wkbtn" data-act="weekPick" aria-label="${full(ui.week)} 주일, 다른 주일 고르기"><strong>${md(ui.week)} 주일</strong><small>${n === 0 ? '이번 주' : n > 0 ? `${n}주 뒤` : `${-n}주 전`}${icon('down')}</small></button>
+  <button class="ib" data-act="week" data-d="7" aria-label="다음 주">${icon('right')}</button></div>`;
 };
 
 // ---------- 사랑방 ----------
@@ -62,7 +62,7 @@ function todoCard(open) {
     ${t.plans.map((e) => h`<${raw(e.auto ? 'a' : 'button')} class="ev t-${e.type}" ${e.auto ? h`href="#/m/${e.mid}"` : h`data-act="eventForm" data-id="${e.id}"`}><span class="bar"></span><span class="grow"><strong>${e.title}</strong><small>${[when(e.date), e.time].filter(Boolean).join(' · ')}</small></span></${raw(e.auto ? 'a' : 'button')}>`)}
     ${t.pray.length ? h`<div class="group"><strong>이번 주 기도제목을 아직 안 적은 사람</strong>${names(t.pray, t.week)}</div>` : ''}` : ''}</section>`;
 }
-const careRow = (c) => h`<div class="care-row"><a href="#/m/${c.m.id}"><strong>${c.m.name}</strong>${c.log?.why && h` <span class="tag">${M.WHY[c.log.why]}</span>`}<small>${c.n}주 연속 결석 · ${c.last ? `마지막 출석 ${sd(c.last)}` : '출석 기록 없음'}</small>
+const careRow = (c) => h`<div class="care-row"><a href="#/m/${c.m.id}"><strong>${c.m.name}</strong>${c.why && h` <span class="tag">${M.WHY[c.why]}</span>`}<small>${c.n}주 연속 결석 · ${c.last ? `마지막 출석 ${sd(c.last)}` : '출석 기록 없음'}</small>
   <small class="${c.log ? '' : 'late'}">${c.log ? [`${sd(c.log.date)} ${M.HOW[c.log.how]}`, nextText(c.log)].filter(Boolean).join(' · ') : '아직 연락 기록이 없습니다'}</small></a>
   <span class="acts">${c.m.phone && h`<a class="ib" href="tel:${c.m.phone}" aria-label="${c.m.name}에게 전화">${icon('phone')}</a>`}${careBtn(c.m.id)}<button class="btn tiny" data-act="eventForm" data-type="one" data-mid="${c.m.id}">원투원 잡기</button></span></div>`;
 export function home(mid) {
@@ -85,7 +85,7 @@ export function home(mid) {
 
 const level = (w, f, names) => h`<div class="levels" role="group">${names.map((n, i) => h`<button data-act="level" data-f="${f}" data-v="${i + 1}" aria-pressed="${String(w?.[f] === i + 1)}">${n}</button>`)}</div>`;
 const area = (scope, f, v, ph, cls = '') => h`<textarea class="${cls}" data-scope="${scope}" data-f="${f}" data-mention rows="2" placeholder="${ph}" aria-label="${ph}">${v || ''}</textarea>`;
-const stateLine = (w, f = 'all') => h`${/all|faith/.test(f) && (w.heart || w.heartT) && h`<p><span class="k">심적</span><span>${w.heart && h`<b class="lv">${M.HEART[w.heart - 1]}</b> `}${rich(w.heartT, w.links)}</span></p>`}${/all|faith/.test(f) && (w.spirit || w.spiritT) && h`<p><span class="k">영적</span><span>${w.spirit && h`<b class="lv">${M.SPIRIT[w.spirit - 1]}</b> `}${rich(w.spiritT, w.links)}</span></p>`}${/all|pray/.test(f) && w.prayer && h`<p><span class="k">기도</span><span>${rich(w.prayer, w.links)}</span></p>`}${/all|etc/.test(f) && w.memo && h`<p><span class="k">특이</span><span>${rich(w.memo, w.links)}</span></p>`}`;
+const stateLine = (w, f = 'all') => h`${/all|faith/.test(f) && (w.heart || w.heartT) && h`<p><span class="k">심적</span><span>${w.heart && h`<b class="lv">${M.HEART[w.heart - 1]}</b> `}${rich(w.heartT, w.links)}</span></p>`}${/all|faith/.test(f) && (w.spirit || w.spiritT) && h`<p><span class="k">영적</span><span>${w.spirit && h`<b class="lv">${M.SPIRIT[w.spirit - 1]}</b> `}${rich(w.spiritT, w.links)}</span></p>`}${/all|pray/.test(f) && w.prayer && h`<p><span class="k">기도</span><span>${rich(w.prayer, w.links)}</span></p>`}${/all|etc/.test(f) && M.bothOut(w) && (w.why || w.whyT) && h`<p><span class="k">결석</span><span>${w.why && h`<b class="lv">${M.WHY[w.why]}</b> `}${rich(w.whyT, w.links)}</span></p>`}${/all|etc/.test(f) && w.memo && h`<p><span class="k">특이</span><span>${rich(w.memo, w.links)}</span></p>`}`;
 
 // 월이 바뀔 때마다 제목을 넣는다
 function byMonth(list, row) {
@@ -101,7 +101,7 @@ function member(m) {
   const gm = ws.filter((x) => x.group && x.date >= dots[0]), gc = gm.filter((x) => x.group === 'y').length;
   const recent = (f) => ws.find((x) => x[f]);
   const rh = recent('heart'), rs = recent('spirit'), rp = recent('prayer');
-  const lf = ui.logF, has = { all: M.hasText, pray: (x) => x.prayer, faith: (x) => x.heart || x.heartT || x.spirit || x.spiritT, etc: (x) => x.memo }[lf];
+  const lf = ui.logF, has = { all: M.hasText, pray: (x) => x.prayer, faith: (x) => x.heart || x.heartT || x.spirit || x.spiritT, etc: (x) => x.memo || (M.bothOut(x) && (x.why || x.whyT)) }[lf];
   const logs = [...ws.filter((x) => x.date !== ui.week && has(x)), ...M.memosOf(m.id).filter((x) => lf === 'all' || x.k === lf)].sort((a, b) => b.date.localeCompare(a.date)), shown = ui.moreWeeks ? logs : logs.slice(0, 6);
   const evs = V.all('event').filter((e) => e.mid === m.id).sort((a, b) => b.date.localeCompare(a.date));
   const ts = M.trainings(), men = M.mentions(m.id), cs = M.cares(m.id);
@@ -120,7 +120,8 @@ function member(m) {
     <h3>기도제목</h3>${area(scope, 'prayer', w.prayer, '이번 주 기도제목')}
     <h3>심적 상태</h3>${level(w, 'heart', M.HEART)}${area(scope, 'heartT', w.heartT, '마음 상태, 요즘 고민')}
     <h3>영적 상태</h3>${level(w, 'spirit', M.SPIRIT)}${area(scope, 'spiritT', w.spiritT, '말씀·기도 생활, 은혜 나눔')}
-    <h3>특별 사항</h3>${area(scope, 'memo', w.memo, '결석 사유, 시험, 취업, 건강 등')}</section>
+    ${M.bothOut(w) ? h`<div class="whybox"><h3>결석 사유 <small>예배와 사랑방 모두 결석</small></h3><div class="chips">${Object.entries(M.WHY).map(([k, l]) => h`<button data-act="why" data-v="${k}" aria-pressed="${String(w.why === k)}">${l}</button>`)}</div>${area(scope, 'whyT', w.whyT, '결석 사유를 자세히 (선택)')}</div>` : ''}
+    <h3>특별 사항</h3>${area(scope, 'memo', w.memo, '시험, 취업, 건강, 기타 사정')}</section>
   <section class="card"><div class="sub in"><h2>쌓인 기록</h2><button class="btn tiny" data-act="memoForm" data-mid="${m.id}" data-k="${lf === 'all' ? 'etc' : lf}">${icon('plus')}메모</button></div>
     <div class="chips">${[['all', '전체'], ...Object.entries(M.MEMO)].map(([k, l]) => h`<button data-act="logF" data-v="${k}" aria-pressed="${String(lf === k)}">${l}</button>`)}</div>
     ${logs.length ? byMonth(shown, (x) => x.c === 'memo' ? memoRow(x) : h`<div class="past"><button class="link" data-act="goWeek" data-d="${x.date}">${weekNo(x.date)} · ${sd(x.date)}</button>${stateLine(x, lf)}</div>`) : h`<p class="mut">매주 적은 내용과 메모가 여기에 날짜별로 쌓입니다.</p>`}

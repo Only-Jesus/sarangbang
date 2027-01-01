@@ -76,16 +76,22 @@ function render() {
   }
   const p = page(); if (!p) return;
   const view = $('#view'), act = document.activeElement, key = view.contains(act) && act.dataset.act ? JSON.stringify(act.dataset) : null;
-  const sc = $('.tblwrap')?.scrollLeft, det = $('.col-detail')?.scrollTop;
+  const top = scrollY, sc = $('.tblwrap')?.scrollLeft, det = $('.col-detail')?.scrollTop;
   closeMenu(); view.innerHTML = p[1]; stale = false;
   view.querySelectorAll('textarea').forEach(grow);
   if (sc && $('.tblwrap')) $('.tblwrap').scrollLeft = sc;
   if (det && $('.col-detail')) $('.col-detail').scrollTop = det;
+  if (scrollY !== top) scrollTo(0, top);
   if (key) [...view.querySelectorAll('[data-act]')].find((e) => JSON.stringify(e.dataset) === key)?.focus({ preventScroll: true });
   root.querySelectorAll('[data-tab]').forEach((t) => t.dataset.tab === p[0] ? t.setAttribute('aria-current', 'page') : t.removeAttribute('aria-current'));
 }
 const drawSync = () => { const e = $('#sync'); if (e) { e.textContent = W.SYNC[V.getStatus()]; e.dataset.s = V.getStatus(); } };
-const grow = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+// 글칸 높이를 다시 재는 동안 화면이 짧아져 위로 튀지 않도록, 스크롤 위치를 기억했다가 되돌린다
+function grow(t) {
+  const at = []; for (let e = t.parentElement; e; e = e.parentElement) if (e.scrollTop) at.push([e, e.scrollTop]);
+  t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px';
+  for (const [e, y] of at) if (e.scrollTop !== y) e.scrollTop = y;
+}
 let curHash = location.hash;
 addEventListener('hashchange', () => {
   scrolls[curHash] = scrollY; curHash = location.hash;
@@ -123,6 +129,14 @@ const acts = {
   demoResetOk: async () => { await V.resetDemo(); shell = false; draft = null; imp = null; dlg.close(); dlg.innerHTML = ''; await start(); },
   close: () => closeDlg(), lock, sync: () => V.resume(),
   week: (d) => { ui.week = addDays(ui.week, +d.d); render(); },
+  weekPick: (d) => {
+    const mon = d.mon || ui.week.slice(0, 7), [y, m] = mon.split('-').map(Number), cur = sundayOf(today()), move = (n) => iso(new Date(y, m - 1 + n, 1)).slice(0, 7), ms = M.members();
+    const list = []; for (let s = sundayOf(iso(new Date(y, m - 1, 7))); s.slice(0, 7) === mon; s = addDays(s, 7)) list.push(s);
+    openDlg('주일 고르기', h`<div class="sub in"><div class="weeknav"><button type="button" class="ib" data-act="weekPick" data-mon="${move(-1)}" aria-label="이전 달">${W.icon('left')}</button><div><strong>${y}년 ${m}월</strong></div><button type="button" class="ib" data-act="weekPick" data-mon="${move(1)}" aria-label="다음 달">${W.icon('right')}</button></div><button type="button" class="btn tiny" data-act="weekSet" data-d="${cur}">이번 주로</button></div>
+      <div class="sundays">${list.map((s) => { const ws = ms.map((x) => M.week(s, x.id)), n = (f) => ws.filter((w) => w?.[f] === 'y').length, any = ws.some((w) => w?.worship || w?.group); return h`<button type="button" data-act="weekSet" data-d="${s}" aria-pressed="${String(s === ui.week)}"><strong>${md(s)}${s === cur ? h` <span class="tag">이번 주</span>` : ''}</strong><small>${any ? `예배 ${n('worship')}명 · 사랑방 ${n('group')}명` : s > cur ? '다가오는 주일' : '출석 기록 없음'}</small></button>`; })}</div>`, 'ok');
+  },
+  weekSet: (d) => { ui.week = d.d; closeDlg(); },
+  why: (d) => { const mid = route()[1], v = M.week(ui.week, mid)?.why; M.patchWeek(ui.week, mid, { why: v === d.v ? '' : d.v }); render(); },
   goWeek: (d, el) => { ui.week = sundayOf(d.d); if (!el.hasAttribute('href')) { render(); $('.col-detail .weeknav')?.scrollIntoView({ block: 'center' }); } },
   att: (d) => { const v = M.week(ui.week, d.mid)?.[d.f]; M.patchWeek(ui.week, d.mid, { [d.f]: v === d.v ? '' : d.v }); render(); },
   allIn: () => { for (const m of M.members()) { const w = M.week(ui.week, m.id); if (!w?.worship) M.patchWeek(ui.week, m.id, { worship: 'y', group: w?.group || 'y' }); } render(); toast('체크하지 않은 인원을 모두 출석으로 표시했습니다.'); },
@@ -137,7 +151,7 @@ const acts = {
   memoDel: (d) => openDlg('이 메모를 삭제할까요?', h`<p class="pre">${V.get(d.id)?.text}</p><p>휴지통에서 30일 동안 되돌릴 수 있습니다.</p><footer><button type="button" class="btn danger" data-act="memoKill" data-id="${d.id}">삭제</button><span class="grow"></span><button class="btn pri">그대로 두기</button></footer>`, ''),
   memoKill: (d) => { V.remove(d.id); closeDlg(); binned('메모를'); },
   careForm: (d) => {
-    const x = (d.id && V.get(d.id)) || { mid: d.mid, how: 'talk', date: today() };
+    const x = (d.id && V.get(d.id)) || { mid: d.mid, how: 'talk', date: today(), why: M.recentWhy(d.mid) };
     openDlg(`${V.get(x.mid)?.name || ''} 연락 기록`, h`${hid({ id: d.id, mid: x.mid })}<fieldset class="radios"><legend>연락 결과</legend>${Object.entries(M.HOW).map(([v, l]) => h`<label><input type="radio" name="how" value="${v}" ${x.how === v ? raw('checked') : ''}><span>${l}</span></label>`)}</fieldset>
       <div class="two">${fld('연락한 날', 'date', x.date, 'date')}${sel('결석 사유 (선택)', 'why', [['', '선택 안 함'], ...Object.entries(M.WHY)], x.why)}</div>${txt('나눈 이야기 (선택)', 'text', x.text)}
       ${fld('다음에 연락할 날 (선택)', 'next', x.next, 'date')}<div class="btns">${[[3, '3일 뒤'], [7, '일주일 뒤'], [14, '2주 뒤']].map(([n, l]) => h`<button type="button" class="btn tiny" data-act="nextIn" data-n="${n}">${l}</button>`)}<button type="button" class="btn tiny" data-act="nextIn">비우기</button></div>
