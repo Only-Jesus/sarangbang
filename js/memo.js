@@ -51,7 +51,7 @@ export function classify(text) {
   day(/(?:생일|생년월일)\s*[:：은는]?\s*(\d{2,4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\s*일?|\d{1,2}\s*[./월]\s*\d{1,2}\s*일?|\d{6,8})/, 'birth', readBirth);
   day(/(\d{2,4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\s*일?)\s*(?:생일|생\b)/, 'birth', readBirth);
   day(/(?:사랑방\s*)?등록일?\s*[:：]?\s*(\d{2,4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\s*일?)/, 'joined', readJoined);
-  for (const raw of t.split(/\s*(?:\n|\/+|,|;|(?<=[가-힣])\.(?=\s|$))\s*/)) {
+  for (const raw of t.replace(/([가-힣])\.(?=\s|$)/g, '$1\n').split(/\s*(?:\n|\/+|,|;)\s*/)) {
     const s = raw.trim(); if (!/[가-힣A-Za-z0-9]/.test(s)) continue;
     const lab = s.match(/^([^:：]{1,8})[:：]\s*(.+)$/), named = lab && LABEL.find(([, re]) => re.test(lab[1]));
     if (named) { put(named[0], lab[2]); open = false; continue; }

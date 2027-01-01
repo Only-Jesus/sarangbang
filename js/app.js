@@ -5,6 +5,7 @@ import * as W from './views.js';
 import * as I from './importer.js';
 import * as T from './memo.js';
 import * as F from './files.js';
+import * as K from './keywords.js';
 const { ui } = M, $ = (s, r = document) => r.querySelector(s), root = $('#app'), dlg = $('#dlg'), menu = $('#mention');
 
 // ---------- 기기별 환경 ----------
@@ -110,7 +111,7 @@ V.on((t) => {
 });
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !isTyping()) render(); }, 250));
 function enter() { shell = false; render(); lastTop = route()[0]; touchIdle(); navigator.storage?.persist?.(); }
-async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ''; dropPics(); dlg.innerHTML = ''; await gate(); }
+async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ui.sTag = ''; kwAi = null; dropPics(); dlg.innerHTML = ''; await gate(); }
 
 // ---------- 대화상자 ----------
 const openDlg = (title, body, form) => { closeMenu(); dlg.innerHTML = h`<form method="dialog" data-form="${form}" novalidate><header><h2>${title}</h2><button type="button" class="ib" data-act="close" aria-label="닫기">✕</button></header><div class="dbody">${body}</div></form>`; if (!dlg.open) dlg.showModal(); };
@@ -140,6 +141,15 @@ const acts = {
     const n = V.get(d.id), t = M.pieces(n, d.f)[+d.i]; if (!t) return;
     try { await navigator.clipboard.writeText(`${t}\n- ${[M.noteName(n), n.who, n.ref].filter(Boolean).join(', ')}`); toast('출처와 함께 복사했습니다.'); } catch { toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); }
   },
+  tagGo: (d) => { Object.assign(ui, { sView: 'tags', sTag: d.v, qs: '' }); if (route()[0] === 'sermon') { render(); scrollTo(0, 0); } else go('sermon'); },
+  kwAdd: (d) => addTags([d.v]), kwDel: (d) => setTags(curTags().filter((t) => t !== d.v)),
+  kwAi: (d) => {
+    const all = M.notes(['sermon']), list = d.id ? [V.get(d.id)].filter(Boolean) : all.filter((n) => !M.tagsOf(n).length);
+    const ok = list.filter((n) => [n.title, n.body, n.quote, n.apply].some((x) => x?.trim())); if (!ok.length) return toast('먼저 말씀 정리를 적어 주세요.');
+    const p = K.prompt(ok, M.tagCount().map(([t]) => t), [...M.members(), ...M.archived()].map((m) => m.name)); kwAi = { text: p.text, one: d.id || '' };
+    openDlg('Claude로 키워드 뽑기', h`<div class="ask"><p>1. <strong>부탁할 글 복사</strong>를 누르고 <a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Claude</a>에 붙여 넣으세요. 설교 ${p.used.length}개${p.used.length < ok.length ? ` (남은 ${ok.length - p.used.length}개는 다음에)` : ''}가 들어 있습니다.</p><button type="button" class="btn tiny" data-act="kwCopy">부탁할 글 복사</button><p>2. 받은 답 전체를 아래에 붙여 넣으세요.</p><textarea name="reply" rows="5" placeholder="Claude의 답" aria-label="Claude의 답"></textarea></div><p class="mut">제목, 본문 구절, 말씀 정리, 인용 문구, 적용이 전달됩니다. 질문, 든 생각, 비유는 보내지 않고 사랑방원 이름과 휴대폰 번호는 가립니다.</p>${foot('', '다음')}`, 'kwReply');
+  },
+  kwCopy: async () => { try { await navigator.clipboard.writeText(kwAi.text); toast('복사했습니다. Claude에 붙여 넣어 주세요.'); } catch { toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); } },
   weekSet: (d) => { ui.week = d.d; closeDlg(); },
   why: (d) => { const mid = route()[1], v = M.week(ui.week, mid)?.why; M.patchWeek(ui.week, mid, { why: v === d.v ? '' : d.v }); render(); },
   goWeek: (d, el) => { ui.week = sundayOf(d.d); if (!el.hasAttribute('href')) { render(); $('.col-detail .weeknav')?.scrollIntoView({ block: 'center' }); } },
@@ -244,7 +254,13 @@ const acts = {
 };
 const binned = (what) => toast(`${what} 휴지통으로 옮겼습니다. 설정에서 30일 안에 되돌릴 수 있어요.`);
 
-let restoreText = '', imp = null;
+let restoreText = '', imp = null, kwAi = null, kwT;
+// 설교 쓰기 화면의 키워드
+const kwNote = () => { const id = $('#kw')?.dataset.id; return id && (V.get(id) || (draft?.id === id ? draft : null)); };
+const curTags = () => { const n = kwNote(); return n ? M.tagsOf(n) : []; };
+const drawKeys = () => { const n = kwNote(); if (n) $('#kw').innerHTML = W.keyBox(n); };
+function setTags(l) { const id = $('#kw')?.dataset.id; if (!id) return; save({ dataset: { scope: `note|${id}` } }, { tags: l.join(', ') }); drawKeys(); }
+function addTags(l) { const has = curTags(), all = [...new Set([...has, ...l])]; if (all.length > K.MAX) toast(`키워드는 ${K.MAX}개까지 넣을 수 있습니다.`); setTags(all.slice(0, K.MAX)); }
 const doneDlg = (n = imp.undo.length) => openDlg(`${imp.count = n}명을 넣었습니다`, h`<p>명단에서 이름을 누르면 내용을 확인하고 고칠 수 있어요. 생일은 캘린더에도 표시됩니다.</p><footer><button type="button" class="btn danger" data-act="importUndo">되돌리기</button><span class="grow"></span><button class="btn pri">확인</button></footer>`, 'ok');
 const findM = (n) => [...M.members(), ...M.archived()].filter((m) => m.name === n.trim());
 const memoTag = (n) => { const l = findM(n); return !n.trim() ? '이름 필요' : l.length > 1 ? `같은 이름 ${l.length}명` : l.length ? '기존 기록에 덧붙임' : '새로 추가'; };
@@ -352,6 +368,15 @@ const forms = {
     const text = d.text.trim(); if (!text) return '내용을 적어 주세요.'; if (!validDate(d.date)) return '날짜를 골라 주세요.';
     V.patch(d.id || uid('k'), { c: 'memo', mid: d.mid }, { k: d.k, date: d.date, text }); closeDlg(); toast('메모를 저장했습니다.');
   },
+  kw: (d, f) => { const l = K.split(d.kw); if (l.length) addTags(l); f.elements.kw.value = ''; },
+  kwReply: (d) => {
+    const got = K.readReply(d.reply, M.notes(['sermon'])); if (!got?.length) return 'Claude가 답한 내용 전체를 복사해 붙여 넣어 주세요.';
+    openDlg('키워드 확인', h`<p>쉼표로 나눠 고칠 수 있습니다. 비우면 넣지 않습니다.</p>${got.map(({ n, l }) => h`<label class="fld"><span>${M.noteName(n)}${n.tags ? ` · 지금: ${n.tags}` : ''}</span><input name="t:${n.id}" value="${l.join(', ')}" autocomplete="off"></label>`)}${foot('', '넣기')}`, 'kwSave');
+  },
+  kwSave: (d) => {
+    let c = 0; for (const [k, v] of Object.entries(d)) { const id = k.slice(2), l = K.split(v).slice(0, K.MAX); if (k.startsWith('t:') && V.get(id) && l.length) { V.patch(id, {}, { tags: l.join(', ') }); c++; } }
+    kwAi = null; closeDlg(); toast(c ? `설교 ${c}개에 키워드를 넣었습니다.` : '넣은 키워드가 없습니다.');
+  },
   care: (d) => {
     if (!validDate(d.date)) return '연락한 날을 골라 주세요.'; if (d.next && d.next <= d.date) return '다음에 연락할 날은 연락한 날보다 뒤여야 합니다.';
     V.patch(d.id || uid('c'), { c: 'care', mid: d.mid }, { how: d.how, date: d.date, why: d.why, text: d.text.trim(), next: d.next }); closeDlg(); toast(d.next ? `${md(d.next)}에 다시 연락하도록 적어 두었습니다.` : '연락 기록을 저장했습니다.');
@@ -431,6 +456,8 @@ document.addEventListener('input', (e) => {
   }
   if (el.dataset.live) { ui[el.dataset.live] = el.value; $('#list').innerHTML = el.dataset.live === 'q' ? h`${W.prayList()}` : h`${W.sermonList()}`; return; }
   if (el.matches('textarea')) grow(el);
+  // 키워드 칸보다 위에 쓸 때만 후보를 새로 그린다(아래에서 쓰는 중에 화면이 밀리지 않도록)
+  if ($('#kw') && /^(title|body)$/.test(el.dataset.f || '')) { clearTimeout(kwT); kwT = setTimeout(drawKeys, 700); }
   if (!el.dataset.scope || !V.isOpen()) return;
   if (el.type === 'date' && !validDate(el.value)) return;
   save(el, { [el.dataset.f]: el.value });
@@ -454,9 +481,11 @@ function mention(t) {
   const before = t.value.slice(0, t.selectionStart), x = before.match(/(?:^|[^A-Za-z0-9])@([^\n@]{0,30})$/), links = recOf(t)?.links || [];
   if (!x || links.some((l) => x[1].startsWith(l.label))) return closeMenu();
   const q = x[1].trim().toLowerCase(), self = t.dataset.scope.split('|')[1];
-  const S = M.notes(['sermon']).filter((n) => n.id !== self && (!q || `${M.noteName(n)} ${n.ref || ''} ${n.who || ''} ${n.church || ''} ${n.kind || ''} ${sd(n.date)}`.toLowerCase().includes(q))).slice(0, 8).map((n) => ({ t: 'sermon', id: n.id, label: M.noteName(n).replace(/[\n@]/g, ' '), sub: [`${M.kindOf(n)} · ${sd(n.date)}`, n.ref, n.who].filter(Boolean).join(' · '), date: n.date }));
+  const S = M.notes(['sermon']).filter((n) => n.id !== self && (!q || `${M.noteName(n)} ${n.ref || ''} ${n.who || ''} ${n.church || ''} ${n.kind || ''} ${n.tags || ''} ${sd(n.date)}`.toLowerCase().includes(q))).slice(0, 8).map((n) => ({ t: 'sermon', id: n.id, label: M.noteName(n).replace(/[\n@]/g, ' '), sub: [`${M.kindOf(n)} · ${sd(n.date)}`, n.ref, n.who].filter(Boolean).join(' · '), date: n.date }));
   const P = M.members().filter((m) => !q || m.name.toLowerCase().includes(q)).slice(0, q ? 8 : 4).map((m) => ({ t: 'member', id: m.id, label: m.name, sub: '사랑방원' }));
-  mItems = [...S, ...P];
+  // 구절로 찾으면 구절 그대로도 넣을 수 있다
+  const sq = q.replace(/\s+/g, ''), R = sq ? M.notes(['sermon']).filter((n) => n.id !== self && n.ref?.trim() && n.ref.replace(/\s+/g, '').toLowerCase().includes(sq)).slice(0, 5).map((n) => ({ t: 'sermon', id: n.id, label: n.ref.trim().replace(/[\n@]/g, ' '), sub: `구절 · ${M.noteName(n)} · ${sd(n.date)}`, date: n.date })) : [];
+  mItems = [...R, ...S, ...P];
   if (!mItems.length && q) return closeMenu();
   mt = t; mi = 0; menu.dataset.len = x[1].length + 1; drawMenu(); place(t);
 }

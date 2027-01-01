@@ -1,5 +1,6 @@
 // 사랑방 도메인: 기록 종류와 계산
 import * as V from './vault.js';
+import * as K from './keywords.js';
 import { iso, ymd, parse, today, addDays, sundayOf, validDate, sd, daysBetween } from './util.js';
 
 export const HEART = ['힘듦', '지침', '보통', '좋음', '기쁨'];
@@ -27,6 +28,17 @@ export function used(f, except) {
 }
 export const kindOf = (n) => (n.type === 'sermon' && n.kind?.trim()) || NOTE[n.type].name;
 export const lines = (t) => (t || '').split('\n').map((x) => x.replace(/^\s*(?:[-•*·]|\d+[.)])\s+/, '').trim()).filter(Boolean);
+// 키워드: 많이 쓴 순서로, 함께 나온 키워드와 관련 설교까지
+export const tagsOf = (n) => K.split(n.tags);
+export function tagCount(list = notes(['sermon'])) {
+  const c = new Map(); for (const n of list) for (const t of tagsOf(n)) c.set(t, (c.get(t) || 0) + 1);
+  return [...c].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
+}
+const chapter = (r) => (r || '').replace(/\s+/g, '').match(/^([가-힣]+\d+)(?:[:장편]|$)/)?.[1] || '';
+export function related(n) {
+  const mine = tagsOf(n), ch = chapter(n.ref);
+  return notes(['sermon']).filter((x) => x.id !== n.id).map((x) => { const both = tagsOf(x).filter((t) => mine.includes(t)), same = !!ch && chapter(x.ref) === ch; return { n: x, both, same, s: both.length * 2 + (same ? 3 : 0) }; }).filter((x) => x.s).sort((a, b) => b.s - a.s || b.n.date.localeCompare(a.n.date)).slice(0, 5);
+}
 // 모아 보기의 한 덩어리: 줄마다 적는 칸은 줄로, 나머지는 통째로
 export const pieces = (n, f) => PARTS[f]?.lines ? lines(n?.[f]) : n?.[f]?.trim() ? [n[f].trim()] : [];
 export const noteTexts = (n) => [n.body, ...Object.keys(PARTS).map((k) => n[k])];
@@ -132,4 +144,4 @@ export const BACKUP_DAYS = 30;
 export const backup = () => { const r = V.get('x-backup'), at = r?.at || ''; return { at, days: at ? Math.max(0, daysBetween(at, today())) : null, due: members().length > 0 && (!at || daysBetween(at, today()) >= BACKUP_DAYS) && !(r?.later > today()) }; };
 export const setBackup = (p) => V.patch('x-backup', { c: 'set' }, p);
 
-export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', sKind: '', sView: 'list', parts: {}, moreWeeks: false, todoOpen: localStorage.todo !== '0' };
+export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', sKind: '', sView: 'list', sTag: '', parts: {}, moreWeeks: false, todoOpen: localStorage.todo !== '0' };
