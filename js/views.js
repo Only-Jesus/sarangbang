@@ -55,8 +55,8 @@ export function home(mid) {
   const left = ws.filter((w) => !w?.worship).length;
   const m = mid && V.get(mid);
   return h`<div class="split ${m ? 'has-detail' : ''}"><div class="col-list">
-    <div class="head">${weekNav()}<div class="hbtn">${ms.length ? h`<button class="btn soft" data-act="importForm" aria-label="메모나 엑셀을 붙여넣어 추가">붙여넣기</button>` : ''}<button class="btn soft" data-act="memberForm">${icon('plus')}인원 추가</button></div></div>
-    ${!ms.length ? empty('아직 사랑방원이 없습니다', '이름만 적어도 바로 시작할 수 있어요.', h`<button class="btn pri" data-act="memberForm">첫 사랑방원 추가</button><button class="btn soft" data-act="importForm">메모·엑셀 붙여넣기</button>`) : h`
+    <div class="head">${weekNav()}<div class="hbtn">${ms.length ? h`<button class="btn soft" data-act="importForm" aria-label="메모나 파일로 추가">가져오기</button>` : ''}<button class="btn soft" data-act="memberForm">${icon('plus')}인원 추가</button></div></div>
+    ${!ms.length ? empty('아직 사랑방원이 없습니다', '이름만 적어도 바로 시작할 수 있어요.', h`<button class="btn pri" data-act="memberForm">첫 사랑방원 추가</button><button class="btn soft" data-act="importForm">메모·파일 가져오기</button>`) : h`
     <div class="stats"><div><small>사랑방원</small><b>${ms.length}</b></div><div><small>예배 출석</small><b>${cnt('worship', 'y')}</b></div><div><small>사랑방 출석</small><b>${cnt('group', 'y')}</b></div><div class="${care.length ? 'warn' : ''}"><small>관리 대상</small><b>${care.length}</b></div></div>
     ${care.length ? h`<section class="card care"><h2>관리 대상 <small>예배 ${M.CARE_WEEKS}주 이상 연속 결석</small></h2>${care.map((c) => h`<div class="care-row"><a href="#/m/${c.m.id}"><strong>${c.m.name}</strong><small>${c.n}주 연속 결석 · ${c.last ? `마지막 출석 ${sd(c.last)}` : '출석 기록 없음'}</small></a>
       ${c.m.phone && h`<a class="ib" href="tel:${c.m.phone}" aria-label="${c.m.name}에게 전화">${icon('phone')}</a>`}<button class="btn tiny" data-act="eventForm" data-type="one" data-mid="${c.m.id}">원투원 잡기</button></div>`)}</section>` : ''}
@@ -112,7 +112,7 @@ function member(m) {
     ${evs.length ? evs.map((e) => evRow({ ...e, title: e.title || M.EVENT[e.type] }, true)) : h`<p class="mut">원투원 약속과 나눈 이야기를 남겨 보세요.</p>`}</section>
   <section class="card"><h2>훈련</h2>${ts.length ? h`<div class="tchips">${ts.map((t) => { const p = M.prog(t.id, m.id); return h`<button class="tchip ${p?.s || ''}" data-act="progForm" data-tid="${t.id}" data-mid="${m.id}">${t.name}<small>${M.progText(t, p) || '미수강'}</small></button>`; })}</div>` : h`<p class="mut">훈련 탭에서 훈련 목록을 먼저 만들어 주세요.</p>`}</section>
   ${men.length ? h`<section class="card"><h2>이 사람을 언급한 글</h2>${men.map(backRow)}</section>` : ''}
-  <section class="card"><div class="sub in"><h2>인적사항</h2><button class="btn tiny" data-act="importForm" data-who="${m.name}">메모로 채우기</button></div>${info.length ? h`<dl>${info.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>` : h`<p class="mut">적어 둔 메모를 붙여 넣으면 칸에 나눠 담습니다.</p>`}${m.raw ? h`<details><summary>날짜 없이 보관된 메모</summary><p class="pre">${m.raw}</p></details>` : ''}</section></div>`;
+  <section class="card"><div class="sub in"><h2>인적사항</h2><button class="btn tiny" data-act="importForm" data-who="${m.name}">메모·파일로 채우기</button></div>${info.length ? h`<dl>${info.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>` : h`<p class="mut">적어 둔 메모를 붙여 넣으면 칸에 나눠 담습니다.</p>`}${m.raw ? h`<details><summary>날짜 없이 보관된 메모</summary><p class="pre">${m.raw}</p></details>` : ''}</section></div>`;
 }
 const backRow = (r) => r.c === 'note'
   ? h`<a class="lrow" href="#/n/${r.id}"><span class="grow"><strong>${M.noteName(r)}</strong><small>${M.NOTE[r.type].name} · ${md(r.date)}</small></span>${icon('right')}</a>`

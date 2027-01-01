@@ -4,3 +4,10 @@ __pycache__/
 *.xlsx
 *.xls
 *.csv
+*.hwp
+*.hwpx
+*.docx
+*.pptx
+*.pdf
+*.jpg
+*.jpeg

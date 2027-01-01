@@ -4,6 +4,7 @@ import * as M from './model.js';
 import * as W from './views.js';
 import * as I from './importer.js';
 import * as T from './memo.js';
+import * as F from './files.js';
 const { ui } = M, $ = (s, r = document) => r.querySelector(s), root = $('#app'), dlg = $('#dlg'), menu = $('#mention');
 
 // ---------- 기기별 환경 ----------
@@ -103,7 +104,7 @@ V.on((t) => {
 });
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !isTyping()) render(); }, 250));
 function enter() { shell = false; render(); lastTop = route()[0]; touchIdle(); navigator.storage?.persist?.(); }
-async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ''; dlg.innerHTML = ''; await gate(); }
+async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ''; dropPics(); dlg.innerHTML = ''; await gate(); }
 
 // ---------- 대화상자 ----------
 const openDlg = (title, body, form) => { closeMenu(); dlg.innerHTML = h`<form method="dialog" data-form="${form}" novalidate><header><h2>${title}</h2><button type="button" class="ib" data-act="close" aria-label="닫기">✕</button></header><div class="dbody">${body}</div></form>`; if (!dlg.open) dlg.showModal(); };
@@ -149,9 +150,12 @@ const acts = {
       ${fld('연락처', 'phone', m.phone, 'tel', 'autocomplete="off"')}${txt('하는 일 · 학교', 'job', m.job)}${txt('사는 곳', 'home', m.home)}${fld('사랑방 등록일', 'joined', m.joined, 'date')}${Object.entries(T.TEXT).slice(2).map(([k, l]) => txt(l, k, m[k]))}${m.raw ? txt('날짜 없이 보관된 메모', 'raw', m.raw) : ''}
       ${foot(d.id && h`<button type="button" class="btn danger" data-act="memberDel" data-id="${d.id}">명단에서 빼기</button>`)}`, 'member');
   },
-  importForm: (d) => openDlg('붙여넣어 한 번에 추가', h`${hid({ who: d.who })}<p>${d.who ? h`<strong>${d.who}</strong> 님에 대해 적어 둔 메모를 그대로 붙여 넣으세요.` : '적어 둔 메모나 엑셀 표를 그대로 붙여 넣으세요. 알아서 구분합니다.'}</p>
-    <label class="fld"><span>메모 또는 엑셀 표</span><textarea name="text" rows="9" placeholder="${d.who ? '' : '홍길동\n'}직장인, 본가 강릉 / 교대 근무라 예배는 격주로 / 등산 좋아함"></textarea></label>
-    <p class="mut">${d.who ? '' : '메모는 사람마다 첫 줄에 이름을 적으면 여러 명도 나뉩니다. 엑셀은 제목 줄까지 복사해 주세요. '}이 단계에서는 이 앱 안에서만 처리됩니다.</p>${foot('', '다음')}`, 'import1'),
+  importForm: (d) => openDlg('메모·파일 가져오기', h`${hid({ who: d.who })}<p>${d.who ? h`<strong>${d.who}</strong> 님에 대해 적어 둔 메모를 붙여 넣거나 파일을 고르세요.` : '메모나 엑셀 표를 붙여 넣거나 파일을 고르세요. 알아서 구분합니다.'}</p>
+    <label class="drop"><strong>파일 고르기</strong><small>사진 · PDF · 한글 · 워드 · 엑셀 · 텍스트</small><input type="file" multiple class="sr" data-change="importFile"></label>
+    <label class="fld"><span>직접 붙여넣기</span><textarea name="text" rows="7" placeholder="${d.who ? '' : '홍길동\n'}직장인, 본가 강릉 / 교대 근무라 예배는 격주로 / 등산 좋아함"></textarea></label>
+    <p class="mut">${d.who ? '' : '메모는 사람마다 첫 줄에 이름을 적으면 여러 명도 나뉩니다. 엑셀은 제목 줄까지 복사해 주세요. '}이 단계에서는 이 앱 안에서만 처리되고, 파일 자체는 저장하지 않습니다.</p>${foot('', '다음')}`, 'import1'),
+  fileCopy: async () => { try { await navigator.clipboard.writeText(T.filePrompt()); } catch { return toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); } toast('복사했습니다. Claude에 붙여 넣고 파일도 첨부해 주세요.'); },
+  sheetPick: (d) => useSheet(+d.i),
   memoCopy: async () => {
     memoRead(); const src = imp.people.map((p) => p.src).filter(Boolean).join('\n'), m = T.mask(imp.people.map((p) => ({ name: p.name, text: p.src || '' })), [...M.members(), ...M.archived()].map((x) => x.name));
     try { await navigator.clipboard.writeText(T.prompt(m.body)); } catch { return toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); }
@@ -202,14 +206,57 @@ const doneDlg = (n = imp.undo.length) => openDlg(`${imp.count = n}명을 넣었�
 const findM = (n) => [...M.members(), ...M.archived()].filter((m) => m.name === n.trim());
 const memoTag = (n) => { const l = findM(n); return !n.trim() ? '이름 필요' : l.length > 1 ? `같은 이름 ${l.length}명` : l.length ? '기존 기록에 덧붙임' : '새로 추가'; };
 function memoRead() { const f = $('form', dlg); if (!f || !imp?.people) return; if (f.elements.date) imp.date = f.elements.date.value; for (const [k, v] of new FormData(f)) { const m = k.match(/^(\d+)\.(\w+)$/); if (m) imp.people[+m[1]][m[2]] = v.trim(); } }
+function takeText(text, who) {
+  if (!text) return '메모나 표를 붙여 넣거나 파일을 골라 주세요.';
+  if (T.isReply(text)) { const r = T.readReply(text, imp?.sent); if (!r) return 'Claude가 답한 내용 전체를 복사해 붙여 넣어 주세요.'; if (!imp?.people) imp = { who }; return useReply(r); }
+  if (who || !T.isTable(text)) {
+    let parts = T.splitPeople(text, [...M.members(), ...M.archived()].map((m) => m.name));
+    const others = who ? parts.map((p) => p.name).filter((n) => n && n !== who) : [], mine = parts.filter((p) => p.name === who);
+    if (who) parts = [{ name: who, text: others.length && mine.length ? mine.map((p) => p.text).join('\n') : others.length ? text : parts.map((p) => p.text).join('\n') }];   // 그 사람 부분만
+    imp = { who, people: parts.map((p) => ({ name: p.name, src: p.text, ...T.classify(p.text) })) };
+    if (others.length) imp.people[0].check.push(mine.length ? `${others.join(', ')} 님의 내용은 빼고 ${who} 님 부분만 가져왔습니다.` : `글에 다른 이름(${others.join(', ')})이 적혀 있습니다. ${who} 님의 내용이 맞는지 확인해 주세요.`);
+    return drawMemo();
+  }
+  const rows = I.readTable(text);
+  imp = I.analyze(rows); if (!imp.body.length) return '제목 줄만 있습니다. 사람이 적힌 줄까지 함께 복사해 주세요.';
+  drawImport();
+}
+const dropPics = () => { imp?.pics?.forEach((x) => URL.revokeObjectURL(x.url)); };
+// 고른 파일: 글과 표는 기기에서 읽고, 사진과 PDF 는 Claude 에게 첨부하도록 안내한다
+async function takeFiles(list, who) {
+  const files = [...list]; if (!files.length) return; const er = $('.err', dlg); er.textContent = '파일을 읽는 중…';
+  try {
+    const got = await Promise.all(files.map((f) => F.readFile(f))), asks = got.filter((x) => x.ask);
+    if (!V.isOpen() || !er.isConnected) return;
+    if (asks.length && asks.length < got.length) throw new F.FileError('사진·PDF와 다른 파일은 따로 넣어 주세요.');
+    if (!asks.length && got.length > 1) throw new F.FileError('한글, 워드, 엑셀, 텍스트 파일은 한 번에 하나씩 넣어 주세요.');
+    dropPics();
+    if (asks.length) { imp = { who, pics: files.map((f, i) => ({ name: f.name, url: URL.createObjectURL(f), img: got[i].ask === 'image' })) }; return drawAsk(); }
+    if (got[0].text) { imp = null; er.textContent = takeText(got[0].text, who) || ''; return; }
+    imp = { who, sheets: got[0].sheets, rest: got[0].rest }; useSheet(0);
+  } catch (e) { if (!(e instanceof F.FileError)) console.error(e); if (er.isConnected) er.textContent = e instanceof F.FileError ? e.message : '파일을 읽지 못했습니다. 파일이 열리는지 확인하거나 내용을 복사해 붙여 넣어 주세요.'; }
+}
+function useSheet(i) {
+  const { who, sheets, rest } = imp, a = I.analyze(sheets[i].rows), at = a.map.indexOf('name');
+  if (who) { a.body = a.body.filter((r) => r[at]?.replace(/\s+/g, ' ') === who); if (!a.body.length) { $('.err', dlg).textContent = `표에서 ${who} 님을 찾지 못했습니다.`; return; } }
+  imp = { ...a, who, sheets, rest, sheet: i }; drawImport(); dlg.scrollTop = 0;
+}
+const picView = () => imp.pics?.length ? h`<div class="pics">${imp.pics.map((p) => h`<a href="${p.url}" target="_blank" rel="noopener">${p.img ? h`<img src="${p.url}" alt="${p.name}">` : h`<span>${p.name}</span>`}</a>`)}</div>` : '';
+function drawAsk() {
+  openDlg('사진 · PDF 읽기', h`${picView()}<div class="ask"><strong>Claude가 파일을 읽고 정리합니다</strong>
+      <ol class="steps"><li><button type="button" class="btn tiny" data-act="fileCopy">부탁할 글 복사</button></li><li><a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Claude 열기</a> → 글을 붙여넣고 <strong>위 파일${imp.pics.length > 1 ? ` ${imp.pics.length}개` : ''}를 첨부</strong>해 보내기</li><li>답을 복사해 아래에 붙여넣기</li></ol>
+      <textarea rows="3" aria-label="Claude의 답" placeholder="Claude의 답"></textarea><p class="rerr" role="alert"></p><button type="button" class="btn soft" data-act="memoReply">답 가져오기</button>
+      <small class="mut">파일을 첨부하면 이름과 연락처를 포함해 파일에 보이는 모든 내용이 Claude에 전달됩니다. 이 앱은 파일을 저장하거나 보내지 않습니다.</small></div>
+    <footer><button type="button" class="btn soft" data-act="importForm" data-who="${imp.who || ''}">다른 파일 고르기</button></footer>`, 'ask');
+}
 function useReply({ people, missing }) {
-  const src = (p, i) => imp.people?.find((x) => x.name && x.name === p.name)?.src ?? imp.people?.[i]?.src ?? '';
-  imp = { ...imp, done: true, missing, people: people.map((p, i) => ({ ...p, src: src(p, i) })) }; if (imp.who && people.length === 1) imp.people[0].name = imp.who; drawMemo(); dlg.scrollTop = 0;
+  const src = (p, i) => p.src ?? imp.people?.find((x) => x.name && x.name === p.name)?.src ?? imp.people?.[i]?.src ?? '';
+  imp = { ...imp, done: true, missing, people: people.map((p, i) => ({ ...p, src: src(p, i) })) }; if (imp.who && people.length === 1) { const x = imp.people[0]; if (x.name && x.name !== imp.who) x.check.push(`파일이나 메모에 다른 이름(${x.name})이 적혀 있습니다. ${imp.who} 님의 내용이 맞는지 확인해 주세요.`); x.name = imp.who; } drawMemo(); dlg.scrollTop = 0;
 }
 function drawMemo() {
   const at = dlg.scrollTop, n = imp.people.length;
   const row = (i, k, l, v, one) => h`<label class="fld"><span>${l}</span>${one ? h`<input name="${i}.${k}" value="${v || ''}" autocomplete="off">` : h`<textarea name="${i}.${k}" rows="1">${v || ''}</textarea>`}</label>`;
-  openDlg(imp.done ? '이렇게 정리했어요' : '이렇게 나눠 봤어요', h`${imp.done ? h`<p class="mut">${imp.missing ? '원래 메모와 대조했습니다. 빨간 글씨가 있으면 확인해 주세요.' : '원래 메모가 남아 있지 않아 대조하지 못했습니다. 내용을 직접 확인해 주세요.'}</p>${imp.missing?.length ? h`<div class="chk"><strong>정리에서 빠졌을 수 있는 내용</strong>${imp.missing.map((x) => h`<p>${x}</p>`)}</div>` : ''}` : h`<div class="ask"><strong>Claude가 문맥까지 읽고 정리하게 하기</strong>
+  openDlg(imp.done ? '이렇게 정리했어요' : '이렇게 나눠 봤어요', h`${imp.done ? picView() : ''}${imp.done ? h`<p class="mut">${imp.pics ? '사진·PDF는 앱이 직접 읽지 못합니다. 이름, 연락처, 날짜를 위 파일과 비교해 주세요.' : imp.missing ? '원래 메모와 대조했습니다. 빨간 글씨가 있으면 확인해 주세요.' : '원래 메모가 남아 있지 않아 대조하지 못했습니다. 내용을 직접 확인해 주세요.'}</p>${imp.missing?.length ? h`<div class="chk"><strong>정리에서 빠졌을 수 있는 내용</strong>${imp.missing.map((x) => h`<p>${x}</p>`)}</div>` : ''}` : h`<div class="ask"><strong>Claude가 문맥까지 읽고 정리하게 하기</strong>
       <p>아래 분류는 낱말만 보고 나눈 초안입니다. 더 정확하게 하려면 Claude에게 맡기세요.</p>
       <ol class="steps"><li><button type="button" class="btn tiny" data-act="memoCopy">${imp.sent ? '다시 복사' : '부탁할 글 복사'}</button></li><li><a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Claude 열기</a> → 붙여넣고 보내기</li><li>답을 복사해 아래에 붙여넣기</li></ol>
       <textarea rows="2" aria-label="Claude의 답" placeholder="Claude의 답"></textarea><p class="rerr" role="alert"></p><button type="button" class="btn soft" data-act="memoReply">답 가져오기</button>
@@ -225,12 +272,12 @@ function drawMemo() {
 }
 const KIND = { new: '새로 추가', fill: '빈칸 채움', same: '이미 있음', dup: '표 안에서 중복' };
 function drawImport() {
-  const at = $('.dbody', dlg)?.parentElement.parentElement.scrollTop || 0;
+  const at = dlg.scrollTop;
   imp.plan = I.plan(I.people(imp), [...M.members(), ...M.archived()]);
   const n = (k) => imp.plan.filter((x) => x.kind === k).length, go = n('new') + n('fill');
   const birth = (p) => p.bm ? `${p.by ? p.by + '.' : ''}${p.bm}.${p.bd}` : p.by ? `${p.by}년생` : '';
-  openDlg('이렇게 넣을까요?', h`<h3>열 확인</h3><div class="cols">${imp.cols.map((c, i) => h`<label><span><strong>${c.title}</strong><small class="clip">${c.sample}</small></span><select data-change="impMap" data-i="${i}" aria-label="${c.title} 열을 넣을 곳">${Object.entries(I.FIELDS).map(([k, l]) => h`<option value="${k}" ${imp.map[i] === k ? raw('selected') : ''}>${l}</option>`)}</select></label>`)}</div>
-    <h3>${imp.plan.length ? `미리보기 ${imp.plan.length}명` : '미리보기'}</h3>${imp.plan.length ? h`<div class="prev">${imp.plan.map((x) => h`<div><span class="grow"><strong>${x.p.name}</strong><small>${((v) => [birth(v), v.phone, v.job, x.kind === 'fill' && v.home, x.kind === 'fill' && v.trait && '특징'].filter(Boolean).join(' · ') || (x.kind === 'new' ? '이름만' : ''))(x.kind === 'fill' ? x.add : x.p)}</small>${x.warn.length ? h`<small class="w">${x.warn.join(', ')}</small>` : ''}</span><span class="tag ${x.kind === 'new' ? 'k-member' : ''}">${KIND[x.kind]}</span></div>`)}</div>` : h`<p class="mut">이름 열을 골라 주세요.</p>`}
+  openDlg('이렇게 넣을까요?', h`${imp.sheets?.length > 1 ? h`<h3>넣을 표</h3><div class="chips">${imp.sheets.map((s, i) => h`<button type="button" data-act="sheetPick" data-i="${i}" aria-pressed="${String(i === imp.sheet)}">${s.name}</button>`)}</div>` : ''}${imp.rest ? h`<p class="alert">표 밖에 적힌 글은 넣지 않습니다. 필요하면 그 부분만 복사해 따로 붙여 넣어 주세요.</p>` : ''}<h3>열 확인</h3><div class="cols">${imp.cols.map((c, i) => h`<label><span><strong>${c.title}</strong><small class="clip">${c.sample}</small></span><select data-change="impMap" data-i="${i}" aria-label="${c.title} 열을 넣을 곳">${Object.entries(I.FIELDS).map(([k, l]) => h`<option value="${k}" ${imp.map[i] === k ? raw('selected') : ''}>${l}</option>`)}</select></label>`)}</div>
+    <h3>${imp.plan.length ? `미리보기 ${imp.plan.length}명` : '미리보기'}</h3>${imp.plan.length ? h`<div class="prev">${imp.plan.map((x) => h`<div><span class="grow"><strong>${x.p.name}</strong><small>${((v) => [birth(v), v.phone, v.job, v.home, ...['faith', 'attend', 'interest', 'trait'].filter((k) => v[k]).map((k) => I.FIELDS[k])].filter(Boolean).join(' · ') || (x.kind === 'new' ? '이름만' : ''))(x.kind === 'fill' ? x.add : x.p)}</small>${x.warn.length ? h`<small class="w">${x.warn.join(', ')}</small>` : ''}</span><span class="tag ${x.kind === 'new' ? 'k-member' : ''}">${KIND[x.kind]}</span></div>`)}</div>` : h`<p class="mut">이름 열을 골라 주세요.</p>`}
     ${n('fill') ? h`<p class="mut">이미 있는 사람은 비어 있는 칸만 채우고, 적어 둔 내용은 바꾸지 않습니다.</p>` : ''}
     <p class="err" role="alert"></p><footer><button type="button" class="btn soft" data-act="importForm">다시 붙여넣기</button><span class="grow"></span><button class="btn pri" ${go ? '' : raw('disabled')}>${go ? `${go}명 넣기` : '넣을 사람 없음'}</button></footer>`, 'import2');
   dlg.scrollTop = at;
@@ -248,17 +295,8 @@ const forms = {
     const id = d.id || uid('m');
     V.patch(id, { c: 'member' }, { name, by: int(d.by), bm: int(d.bm), bd: int(d.bd), phone: d.phone.trim(), job: d.job.trim(), home: d.home.trim(), joined: d.joined, ...Object.fromEntries(['faith', 'attend', 'interest', 'trait', 'raw'].filter((k) => k in d).map((k) => [k, d[k].trim()])) }); closeDlg();
   },
-  import1: (d) => {
-    const text = d.text.trim(); if (!text) return '메모나 표를 붙여 넣어 주세요.';
-    if (T.isReply(text)) { const r = T.readReply(text, imp?.sent); if (!r) return 'Claude가 답한 내용 전체를 복사해 붙여 넣어 주세요.'; if (!imp?.people) imp = { who: d.who }; return useReply(r); }
-    if (d.who || !T.isTable(text)) {
-      const parts = d.who ? [{ name: d.who, text }] : T.splitPeople(text, [...M.members(), ...M.archived()].map((m) => m.name));
-      imp = { who: d.who, people: parts.map((p) => ({ name: p.name, src: p.text, ...T.classify(p.text) })) }; return drawMemo();
-    }
-    const rows = I.readTable(text);
-    imp = I.analyze(rows); if (!imp.body.length) return '제목 줄만 있습니다. 사람이 적힌 줄까지 함께 복사해 주세요.';
-    drawImport();
-  },
+  ask: () => {},
+  import1: (d) => takeText(d.text.trim(), d.who),
   import2: () => {
     imp.undo = [];
     for (const x of imp.plan) {
@@ -308,6 +346,7 @@ const forms = {
 };
 const changes = {
   memoName: (el) => { $(`[data-tag="${el.dataset.i}"]`, dlg).textContent = memoTag(el.value); },
+  importFile: (el) => { const l = [...el.files]; el.value = ''; return takeFiles(l, el.form.elements.who.value); },
   impMap: (el) => { const v = el.value; if (!['extra', 'skip'].includes(v)) imp.map = imp.map.map((m) => m === v ? 'extra' : m); imp.map[+el.dataset.i] = v; drawImport(); },
   restore: async (el) => { const f = el.files[0]; el.value = ''; if (!f) return; restoreText = await f.text(); openDlg('백업 불러오기', h`<p>지워진 기록은 되살리고, 더 최근에 고친 기록은 그대로 둡니다.</p>${codeField}${foot('', '불러오기')}`, 'restore'); },
   startFile: async (el) => { const f = el.files[0]; if (!f) return; try { await V.startFromFile(await f.text()); await gate('code', '백업을 가져왔습니다. 백업할 때의 연결 코드를 입력해 주세요.'); } catch (e) { $('.err', root).textContent = errText(e); } },
@@ -319,6 +358,11 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]'); if (!el || !V.isOpen()) return;
   acts[el.dataset.act]?.(el.dataset, el);
 });
+// 창에 파일을 끌어다 놓거나, 캡처한 사진을 붙여넣기
+const inImport = () => $('form[data-form=import1]', dlg);
+addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+addEventListener('drop', (e) => { if (!e.dataTransfer?.files.length) return; e.preventDefault(); const f = inImport(); if (f) takeFiles(e.dataTransfer.files, f.elements.who.value); });
+dlg.addEventListener('paste', (e) => { const f = inImport(), d = e.clipboardData; if (f && d.files.length && !d.getData('text/plain')) { e.preventDefault(); takeFiles(d.files, f.elements.who.value); } });
 document.addEventListener('submit', async (e) => {
   const f = e.target; e.preventDefault();
   const b = $('button.pri', f), er = $('.err', f); if (b?.disabled) return;
