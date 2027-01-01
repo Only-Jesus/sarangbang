@@ -2,6 +2,7 @@ import { h, raw, today, addDays, sundayOf, iso, md, mdw, sd, uid, validDate } fr
 import * as V from './vault.js';
 import * as M from './model.js';
 import * as W from './views.js';
+import * as I from './importer.js';
 const { ui } = M, $ = (s, r = document) => r.querySelector(s), root = $('#app'), dlg = $('#dlg'), menu = $('#mention');
 
 // ---------- 기기별 환경 ----------
@@ -101,7 +102,7 @@ V.on((t) => {
 });
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !isTyping()) render(); }, 250));
 function enter() { shell = false; render(); lastTop = route()[0]; touchIdle(); navigator.storage?.persist?.(); }
-async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; ui.q = ui.qs = ''; dlg.innerHTML = ''; await gate(); }
+async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ''; dlg.innerHTML = ''; await gate(); }
 
 // ---------- 대화상자 ----------
 const openDlg = (title, body, form) => { closeMenu(); dlg.innerHTML = h`<form method="dialog" data-form="${form}" novalidate><header><h2>${title}</h2><button type="button" class="ib" data-act="close" aria-label="닫기">✕</button></header><div class="dbody">${body}</div></form>`; if (!dlg.open) dlg.showModal(); };
@@ -138,6 +139,9 @@ const acts = {
       ${fld('연락처', 'phone', m.phone, 'tel', 'autocomplete="off"')}${fld('학교 · 직장', 'job', m.job, 'text', 'autocomplete="off"')}${fld('사는 곳', 'home', m.home, 'text', 'autocomplete="off"')}${fld('사랑방 등록일', 'joined', m.joined, 'date')}${txt('특징 · 성향', 'trait', m.trait)}
       ${foot(d.id && h`<button type="button" class="btn danger" data-act="memberDel" data-id="${d.id}">명단에서 빼기</button>`)}`, 'member');
   },
+  importForm: () => openDlg('엑셀에서 한 번에 추가', h`<ol class="steps"><li>엑셀에서 <strong>제목 줄까지 포함해</strong> 표를 드래그하고 <kbd>Ctrl</kbd>+<kbd>C</kbd>로 복사합니다.</li><li>아래 칸을 누르고 <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여 넣습니다.</li></ol>
+    <label class="fld"><span>복사한 표</span><textarea name="text" rows="7" wrap="off" placeholder="이름	생년월일	연락처	학교/직장"></textarea></label><p class="mut">이름만 있어도 됩니다. 붙여 넣은 내용은 이 앱 안에서만 처리됩니다.</p>${foot('', '다음')}`, 'import1'),
+  importUndo: () => { for (const u of imp.undo) u.old ? V.patch(u.id, {}, u.old) : V.remove(u.id); const n = imp.undo.length; imp = null; closeDlg(); toast(`방금 넣은 ${n}명을 되돌렸습니다.`); },
   memberDel: (d) => { const m = V.get(d.id); openDlg(`${m.name} 님을 명단에서 뺄까요?`, h`<p><strong>보관</strong>하면 명단에서만 빠지고 기록은 남습니다. 설정에서 언제든 되돌릴 수 있어요.</p><p><strong>완전히 삭제</strong>하면 출석, 기도제목, 일정, 훈련 기록까지 지워지며 되돌릴 수 없습니다.</p><footer><button type="button" class="btn danger" data-act="memberPurge" data-id="${d.id}">완전히 삭제</button><span class="grow"></span>${m.archived ? '' : h`<button type="button" class="btn pri" data-act="memberArchive" data-id="${d.id}">보관</button>`}</footer>`, ''); },
   memberArchive: (d) => { V.patch(d.id, {}, { archived: true }); closeDlg(); go(''); toast('보관했습니다. 설정에서 되돌릴 수 있어요.'); },
   memberPurge: (d) => { const n = V.get(d.id).name; M.purgeMember(d.id); closeDlg(); go(''); toast(`${n} 님의 기록을 모두 삭제했습니다.`); },
@@ -175,7 +179,19 @@ const acts = {
   backup: async () => { const u = URL.createObjectURL(new Blob([await V.exportFile()], { type: 'application/json' })), a = Object.assign(document.createElement('a'), { href: u, download: `사랑방-백업-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); },
 };
 
-let restoreText = '';
+let restoreText = '', imp = null;
+const KIND = { new: '새로 추가', fill: '빈칸 채움', same: '이미 있음', dup: '표 안에서 중복' };
+function drawImport() {
+  const at = $('.dbody', dlg)?.parentElement.parentElement.scrollTop || 0;
+  imp.plan = I.plan(I.people(imp), [...M.members(), ...M.archived()]);
+  const n = (k) => imp.plan.filter((x) => x.kind === k).length, go = n('new') + n('fill');
+  const birth = (p) => p.bm ? `${p.by ? p.by + '.' : ''}${p.bm}.${p.bd}` : p.by ? `${p.by}년생` : '';
+  openDlg('이렇게 넣을까요?', h`<h3>열 확인</h3><div class="cols">${imp.cols.map((c, i) => h`<label><span><strong>${c.title}</strong><small class="clip">${c.sample}</small></span><select data-change="impMap" data-i="${i}" aria-label="${c.title} 열을 넣을 곳">${Object.entries(I.FIELDS).map(([k, l]) => h`<option value="${k}" ${imp.map[i] === k ? raw('selected') : ''}>${l}</option>`)}</select></label>`)}</div>
+    <h3>${imp.plan.length ? `미리보기 ${imp.plan.length}명` : '미리보기'}</h3>${imp.plan.length ? h`<div class="prev">${imp.plan.map((x) => h`<div><span class="grow"><strong>${x.p.name}</strong><small>${((v) => [birth(v), v.phone, v.job, x.kind === 'fill' && v.home, x.kind === 'fill' && v.trait && '특징'].filter(Boolean).join(' · ') || (x.kind === 'new' ? '이름만' : ''))(x.kind === 'fill' ? x.add : x.p)}</small>${x.warn.length ? h`<small class="w">${x.warn.join(', ')}</small>` : ''}</span><span class="tag ${x.kind === 'new' ? 'k-member' : ''}">${KIND[x.kind]}</span></div>`)}</div>` : h`<p class="mut">이름 열을 골라 주세요.</p>`}
+    ${n('fill') ? h`<p class="mut">이미 있는 사람은 비어 있는 칸만 채우고, 적어 둔 내용은 바꾸지 않습니다.</p>` : ''}
+    <p class="err" role="alert"></p><footer><button type="button" class="btn soft" data-act="importForm">다시 붙여넣기</button><span class="grow"></span><button class="btn pri" ${go ? '' : raw('disabled')}>${go ? `${go}명 넣기` : '넣을 사람 없음'}</button></footer>`, 'import2');
+  dlg.scrollTop = at;
+}
 const int = (v) => v ? +v : '';
 const forms = {
   unlock: async (d, f) => { try { await V.unlock(d.pin); } catch (e) { f.reset(); f.elements.pin.focus(); throw e; } enter(); },
@@ -188,6 +204,19 @@ const forms = {
     if (d.bm && !validDate(`2000-${d.bm.padStart(2, '0')}-${d.bd.padStart(2, '0')}`)) return '없는 날짜입니다. 생일을 확인해 주세요.';
     const id = d.id || uid('m');
     V.patch(id, { c: 'member' }, { name, by: int(d.by), bm: int(d.bm), bd: int(d.bd), phone: d.phone.trim(), job: d.job.trim(), home: d.home.trim(), joined: d.joined, trait: d.trait.trim() }); closeDlg();
+  },
+  import1: (d) => {
+    const rows = I.readTable(d.text); if (!rows.length) return '복사한 표를 붙여 넣어 주세요.';
+    imp = I.analyze(rows); if (!imp.body.length) return '제목 줄만 있습니다. 사람이 적힌 줄까지 함께 복사해 주세요.';
+    drawImport();
+  },
+  import2: () => {
+    imp.undo = [];
+    for (const x of imp.plan) {
+      if (x.kind === 'new') { const id = uid('m'); V.patch(id, { c: 'member' }, x.p); imp.undo.push({ id }); }
+      if (x.kind === 'fill') { const m = V.get(x.id); imp.undo.push({ id: x.id, old: Object.fromEntries(Object.keys(x.add).map((k) => [k, m[k] ?? ''])) }); V.patch(x.id, {}, x.add); }
+    }
+    openDlg(`${imp.undo.length}명을 넣었습니다`, h`<p>명단에서 이름을 누르면 내용을 확인하고 고칠 수 있어요. 생일은 캘린더에도 표시됩니다.</p><footer><button type="button" class="btn danger" data-act="importUndo">되돌리기</button><span class="grow"></span><button class="btn pri">확인</button></footer>`, 'ok');
   },
   event: (d) => {
     if (!validDate(d.date)) return '날짜를 골라 주세요.'; if (d.end && d.end < d.date) return '끝나는 날이 시작하는 날보다 빠릅니다.';
@@ -207,6 +236,7 @@ const forms = {
   restore: async (d) => { const n = await V.importFile(restoreText, d.code); restoreText = ''; closeDlg(); toast(n ? `기록 ${n}개를 불러왔습니다.` : '새로 불러올 기록이 없습니다.'); },
 };
 const changes = {
+  impMap: (el) => { const v = el.value; if (!['extra', 'skip'].includes(v)) imp.map = imp.map.map((m) => m === v ? 'extra' : m); imp.map[+el.dataset.i] = v; drawImport(); },
   prayMid: (el) => { ui.prayMid = el.value; render(); },
   restore: async (el) => { const f = el.files[0]; el.value = ''; if (!f) return; restoreText = await f.text(); openDlg('백업 불러오기', h`<p>지워진 기록은 되살리고, 더 최근에 고친 기록은 그대로 둡니다.</p>${codeField}${foot('', '불러오기')}`, 'restore'); },
   startFile: async (el) => { const f = el.files[0]; if (!f) return; try { await V.startFromFile(await f.text()); await gate('code', '백업을 가져왔습니다. 백업할 때의 연결 코드를 입력해 주세요.'); } catch (e) { $('.err', root).textContent = errText(e); } },

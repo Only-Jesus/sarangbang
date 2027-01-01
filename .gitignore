@@ -1,3 +1,6 @@
 .claude/
 __pycache__/
 사랑방-백업-*.json
+*.xlsx
+*.xls
+*.csv

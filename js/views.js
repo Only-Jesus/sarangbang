@@ -55,8 +55,8 @@ export function home(mid) {
   const left = ws.filter((w) => !w?.worship).length;
   const m = mid && V.get(mid);
   return h`<div class="split ${m ? 'has-detail' : ''}"><div class="col-list">
-    <div class="head">${weekNav()}<button class="btn soft" data-act="memberForm">${icon('plus')}인원 추가</button></div>
-    ${!ms.length ? empty('아직 사랑방원이 없습니다', '이름만 적어도 바로 시작할 수 있어요.', h`<button class="btn pri" data-act="memberForm">첫 사랑방원 추가</button>`) : h`
+    <div class="head">${weekNav()}<div class="hbtn">${ms.length ? h`<button class="btn soft" data-act="importForm" aria-label="엑셀에서 한 번에 추가">엑셀</button>` : ''}<button class="btn soft" data-act="memberForm">${icon('plus')}인원 추가</button></div></div>
+    ${!ms.length ? empty('아직 사랑방원이 없습니다', '이름만 적어도 바로 시작할 수 있어요.', h`<button class="btn pri" data-act="memberForm">첫 사랑방원 추가</button><button class="btn soft" data-act="importForm">엑셀에서 한 번에 추가</button>`) : h`
     <div class="stats"><div><small>사랑방원</small><b>${ms.length}</b></div><div><small>예배 출석</small><b>${cnt('worship', 'y')}</b></div><div><small>사랑방 출석</small><b>${cnt('group', 'y')}</b></div><div class="${care.length ? 'warn' : ''}"><small>관리 대상</small><b>${care.length}</b></div></div>
     ${care.length ? h`<section class="card care"><h2>관리 대상 <small>예배 ${M.CARE_WEEKS}주 이상 연속 결석</small></h2>${care.map((c) => h`<div class="care-row"><a href="#/m/${c.m.id}"><strong>${c.m.name}</strong><small>${c.n}주 연속 결석 · ${c.last ? `마지막 출석 ${sd(c.last)}` : '출석 기록 없음'}</small></a>
       ${c.m.phone && h`<a class="ib" href="tel:${c.m.phone}" aria-label="${c.m.name}에게 전화">${icon('phone')}</a>`}<button class="btn tiny" data-act="eventForm" data-type="one" data-mid="${c.m.id}">원투원 잡기</button></div>`)}</section>` : ''}
