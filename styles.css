@@ -99,3 +99,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px;padding:6px 0}d
 @media(max-width:400px){.head .wkbtn{min-width:0;padding:2px}}
 /* 휴대폰에서 글을 쓰는 동안에는 아래 메뉴가 쓰는 줄을 가리지 않게 숨긴다 */
 @media(max-width:760px){html{scroll-padding-bottom:24px}#app:has(#view textarea:focus) .tabs{display:none}}
+.sview{margin-bottom:12px}.sview [aria-pressed=true]{background:var(--surface);color:var(--accent)}#list>.chips{margin:0}
+.part{border:1px solid var(--line2);border-radius:12px;padding:0 12px}.part summary{font-weight:600;color:var(--fg2);min-height:44px;display:flex;align-items:center;justify-content:space-between;list-style:none;padding:0}.part summary::-webkit-details-marker{display:none}.part summary::after{content:"+";font-size:20px;color:var(--accent)}.part[open] summary::after{content:"접기";font-size:13px}.part[open]{padding-bottom:12px}
+.plines{margin:8px 0 0;padding-left:20px;font-size:16px;line-height:1.7}.plines.k-quote{list-style:none;padding:0;background:none;color:inherit}.plines.k-quote li{border-left:3px solid var(--accent);padding:2px 0 2px 12px;margin:8px 0}
+.gather .lrow{border-top:0;padding-top:0}.qline{display:flex;align-items:flex-start;gap:8px;border-top:1px solid var(--line);padding:8px 0}.qline p{flex:1;min-width:0;padding-top:6px}

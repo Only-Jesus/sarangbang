@@ -135,6 +135,11 @@ const acts = {
     openDlg('주일 고르기', h`<div class="sub in"><div class="weeknav"><button type="button" class="ib" data-act="weekPick" data-mon="${move(-1)}" aria-label="이전 달">${W.icon('left')}</button><div><strong>${y}년 ${m}월</strong></div><button type="button" class="ib" data-act="weekPick" data-mon="${move(1)}" aria-label="다음 달">${W.icon('right')}</button></div><button type="button" class="btn tiny" data-act="weekSet" data-d="${cur}">이번 주로</button></div>
       <div class="sundays">${list.map((s) => { const ws = ms.map((x) => M.week(s, x.id)), n = (f) => ws.filter((w) => w?.[f] === 'y').length, any = ws.some((w) => w?.worship || w?.group); return h`<button type="button" data-act="weekSet" data-d="${s}" aria-pressed="${String(s === ui.week)}"><strong>${md(s)}${s === cur ? h` <span class="tag">이번 주</span>` : ''}</strong><small>${any ? `예배 ${n('worship')}명 · 사랑방 ${n('group')}명` : s > cur ? '다가오는 주일' : '출석 기록 없음'}</small></button>`; })}</div>`, 'ok');
   },
+  sView: (d) => { ui.sView = d.v; render(); }, sKind: (d) => { ui.sKind = d.v; render(); },
+  copyLine: async (d) => {
+    const n = V.get(d.id), t = M.pieces(n, d.f)[+d.i]; if (!t) return;
+    try { await navigator.clipboard.writeText(`${t}\n- ${[M.noteName(n), n.who, n.ref].filter(Boolean).join(', ')}`); toast('출처와 함께 복사했습니다.'); } catch { toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); }
+  },
   weekSet: (d) => { ui.week = d.d; closeDlg(); },
   why: (d) => { const mid = route()[1], v = M.week(ui.week, mid)?.why; M.patchWeek(ui.week, mid, { why: v === d.v ? '' : d.v }); render(); },
   goWeek: (d, el) => { ui.week = sundayOf(d.d); if (!el.hasAttribute('href')) { render(); $('.col-detail .weeknav')?.scrollIntoView({ block: 'center' }); } },
@@ -400,6 +405,8 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]'); if (!el || !V.isOpen()) return;
   acts[el.dataset.act]?.(el.dataset, el);
 });
+// 설교의 접힌 칸: 펼친 상태를 기억하고, 펼칠 때 글칸 높이를 맞춘다
+document.addEventListener('toggle', (e) => { const p = e.target.dataset?.part; if (!p) return; ui.parts[route()[1] + p] = ui.parts[draft?.id + p] = e.target.open; if (e.target.open) e.target.querySelectorAll('textarea').forEach(grow); }, true);
 // 창에 파일을 끌어다 놓거나, 캡처한 사진을 붙여넣기
 const inImport = () => $('form[data-form=import1]', dlg);
 addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
@@ -447,7 +454,7 @@ function mention(t) {
   const before = t.value.slice(0, t.selectionStart), x = before.match(/(?:^|[^A-Za-z0-9])@([^\n@]{0,30})$/), links = recOf(t)?.links || [];
   if (!x || links.some((l) => x[1].startsWith(l.label))) return closeMenu();
   const q = x[1].trim().toLowerCase(), self = t.dataset.scope.split('|')[1];
-  const S = M.notes(['sermon']).filter((n) => n.id !== self && (!q || `${M.noteName(n)} ${n.ref || ''} ${sd(n.date)}`.toLowerCase().includes(q))).slice(0, 8).map((n) => ({ t: 'sermon', id: n.id, label: M.noteName(n).replace(/[\n@]/g, ' '), sub: [`설교 · ${sd(n.date)}`, n.ref].filter(Boolean).join(' · '), date: n.date }));
+  const S = M.notes(['sermon']).filter((n) => n.id !== self && (!q || `${M.noteName(n)} ${n.ref || ''} ${n.who || ''} ${n.church || ''} ${n.kind || ''} ${sd(n.date)}`.toLowerCase().includes(q))).slice(0, 8).map((n) => ({ t: 'sermon', id: n.id, label: M.noteName(n).replace(/[\n@]/g, ' '), sub: [`${M.kindOf(n)} · ${sd(n.date)}`, n.ref, n.who].filter(Boolean).join(' · '), date: n.date }));
   const P = M.members().filter((m) => !q || m.name.toLowerCase().includes(q)).slice(0, q ? 8 : 4).map((m) => ({ t: 'member', id: m.id, label: m.name, sub: '사랑방원' }));
   mItems = [...S, ...P];
   if (!mItems.length && q) return closeMenu();

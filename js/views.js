@@ -135,7 +135,7 @@ function member(m) {
   <section class="card"><div class="sub in"><h2>인적사항</h2><button class="btn tiny" data-act="importForm" data-who="${m.name}">메모·파일로 채우기</button></div>${info.length ? h`<dl>${info.map(([k, v]) => h`<dt>${k}</dt><dd>${v}</dd>`)}</dl>` : h`<p class="mut">적어 둔 메모를 붙여 넣으면 칸에 나눠 담습니다.</p>`}${m.raw ? h`<details><summary>날짜 없이 보관된 메모</summary><p class="pre">${m.raw}</p></details>` : ''}</section></div>`;
 }
 const backRow = (r) => r.c === 'note'
-  ? h`<a class="lrow" href="#/n/${r.id}"><span class="grow"><strong>${M.noteName(r)}</strong><small>${M.NOTE[r.type].name} · ${md(r.date)}</small></span>${icon('right')}</a>`
+  ? h`<a class="lrow" href="#/n/${r.id}"><span class="grow"><strong>${M.noteName(r)}</strong><small>${M.kindOf(r)} · ${md(r.date)}</small></span>${icon('right')}</a>`
   : h`<a class="lrow" href="#/m/${r.mid}" data-act="goWeek" data-d="${r.date}"><span class="grow"><strong>${V.get(r.mid)?.name || '삭제된 인원'} 주간 기록</strong><small>${md(r.date)}</small></span>${icon('right')}</a>`;
 
 // ---------- 캘린더 ----------
@@ -160,7 +160,7 @@ export function cal() {
 
 // ---------- 기도 ----------
 export const PCAT = [['all', '전체'], ['member', '사랑방원 기도제목'], ['pulpit', '강단기도'], ['medit', '개인 묵상'], ['thought', '기도 중 생각']];
-const noteCard = (n) => h`<a class="card ncard" href="#/n/${n.id}"><small><span class="tag k-${n.type}">${M.NOTE[n.type].name}</span>${mdw(n.date)}${n.ref && ` · ${n.ref}`}</small><strong>${M.noteName(n)}</strong>${n.body && h`<p>${n.body}</p>`}</a>`;
+const noteCard = (n) => h`<a class="card ncard" href="#/n/${n.id}"><small><span class="tag k-${n.type}">${M.kindOf(n)}</span>${mdw(n.date)}${n.ref && ` · ${n.ref}`}</small><strong>${M.noteName(n)}</strong>${(n.who || n.church) && h`<small>${[n.who, n.church].filter(Boolean).join(' · ')}</small>`}${n.body && h`<p>${n.body}</p>`}</a>`;
 const prayRow = (x) => x.k === 'memo' ? memoRow(x.r) : x.k === 'note'
   ? h`<div class="past"><small>${mdw(x.date)}<span class="tag k-${x.r.type}">${M.NOTE[x.r.type].name}</span></small><a class="lrow" href="#/n/${x.r.id}"><span class="grow"><strong>${M.noteName(x.r)}</strong>${x.r.body && h`<small class="clip2">${x.r.body}</small>`}</span>${icon('right')}</a></div>`
   : h`<div class="past"><a class="link" href="#/m/${x.r.mid}" data-act="goWeek" data-d="${x.date}">${weekNo(x.date)} · ${sd(x.date)}</a><p class="pre one">${rich(x.r.prayer, x.r.links)}</p></div>`;
@@ -211,30 +211,39 @@ export function pray() {
 
 // ---------- 설교 ----------
 export function sermonList() {
-  const q = ui.qs.trim().toLowerCase(), l = M.notes(['sermon']).filter((n) => !q || [n.title, n.body, n.ref, n.who, n.apply].some((x) => x?.toLowerCase().includes(q)));
-  return l.length ? l.map(noteCard) : q ? empty('찾는 설교가 없습니다', '제목, 본문, 설교자로 검색할 수 있어요.') : empty('아직 정리한 설교가 없습니다', '설교를 정리해 두면 묵상과 기도제목에서 @로 불러올 수 있어요.');
+  const q = ui.qs.trim().toLowerCase(), hit = (...s) => !q || s.some((x) => x?.toLowerCase().includes(q)), kinds = M.used('kind').filter((k) => M.notes(['sermon']).some((n) => n.kind?.trim() === k));
+  const all = M.notes(['sermon']).filter((n) => !kinds.includes(ui.sKind) || n.kind?.trim() === ui.sKind), part = M.PARTS[ui.sView];
+  const chips = kinds.length > 1 ? h`<div class="chips">${['', ...kinds].map((k) => h`<button data-act="sKind" data-v="${k}" aria-pressed="${String((kinds.includes(ui.sKind) ? ui.sKind : '') === k)}">${k || '전체'}</button>`)}</div>` : '';
+  if (part) {
+    const got = all.map((n) => ({ n, l: M.pieces(n, ui.sView).map((t, i) => ({ t, i })).filter(({ t }) => hit(t, n.title, n.who, n.church, n.ref, n.kind)) })).filter((x) => x.l.length);
+    return h`${chips}${got.length ? got.map(({ n, l }) => h`<section class="card gather"><a class="lrow" href="#/n/${n.id}"><span class="grow"><strong>${M.noteName(n)}</strong><small>${[sd(n.date), n.who, n.church, n.ref].filter(Boolean).join(' · ')}</small></span>${icon('right')}</a>${l.map(({ t, i }) => h`<div class="qline"><p class="pre">${rich(t, n.links)}</p><button class="ib sm" data-act="copyLine" data-id="${n.id}" data-f="${ui.sView}" data-i="${i}" aria-label="복사">${icon('copy')}</button></div>`)}</section>`) : q ? empty('찾는 내용이 없습니다', '다른 낱말로 검색해 보세요.') : empty(`모아 둔 ${part.name} 칸이 비어 있습니다`, `설교를 정리할 때 ‘${part.name}’ 칸에 적으면 여기에 모입니다.`)}`;
+  }
+  const l = all.filter((n) => hit(n.title, n.ref, n.who, n.church, n.kind, ...M.noteTexts(n)));
+  return l.length ? h`${chips}${l.map(noteCard)}` : q ? h`${chips}${empty('찾는 설교가 없습니다', '제목, 본문, 설교자, 교회와 적은 내용으로 검색할 수 있어요.')}` : empty('아직 정리한 설교가 없습니다', '설교를 정리해 두면 묵상과 기도제목에서 @로 불러올 수 있어요.');
 }
-export const sermon = () => h`<div class="narrow"><div class="tools"><label class="search">${icon('search')}<input type="search" data-live="qs" value="${ui.qs}" placeholder="제목 · 본문 · 설교자 검색" aria-label="설교 검색"></label><a class="btn pri" href="#/new/sermon">${icon('plus')}설교 정리</a></div><div id="list" class="stack">${sermonList()}</div></div>`;
+export const sermon = () => h`<div class="narrow"><div class="tools"><label class="search">${icon('search')}<input type="search" data-live="qs" value="${ui.qs}" placeholder="제목 · 본문 · 설교자 · 교회 검색" aria-label="설교 검색"></label><a class="btn pri" href="#/new/sermon">${icon('plus')}설교 정리</a></div><div class="seg sview" role="group" aria-label="보는 방법">${[['list', '설교'], ['quote', '인용 문구'], ['ask', '질문'], ['easy', '비유']].map(([k, l]) => h`<button data-act="sView" data-v="${k}" aria-pressed="${String(ui.sView === k)}">${l}</button>`)}</div><div id="list" class="stack">${sermonList()}</div></div>`;
 
 // ---------- 글 ----------
 const home4 = (t) => t === 'sermon' ? 'sermon' : 'pray';
 export function note(n) {
   const T = M.NOTE[n.type], back = M.mentions(n.id);
-  const srefs = (n.links || []).filter((l) => l.t === 'sermon' && [n.body, n.apply].some((x) => x?.includes('@' + l.label))).map((l) => V.get(l.id)).filter(Boolean);
+  const srefs = (n.links || []).filter((l) => l.t === 'sermon' && M.noteTexts(n).some((x) => x?.includes('@' + l.label))).map((l) => V.get(l.id)).filter(Boolean);
   return h`<div class="narrow"><div class="bar2"><a class="btn soft" href="#/${home4(n.type)}">${icon('left')}목록</a><span class="grow"></span><button class="btn danger" data-act="delNote" data-id="${n.id}">삭제</button><a class="btn pri" href="#/n/${n.id}/edit">수정</a></div>
-  <article class="card read"><small><span class="tag k-${n.type}">${T.name}</span>${full(n.date)}</small><h1>${M.noteName(n)}</h1>${(n.ref || n.who) && h`<p class="mut">${[n.ref, n.who].filter(Boolean).join(' · ')}</p>`}
-  <div class="body">${n.body ? rich(n.body, n.links) : h`<span class="mut">내용이 없습니다.</span>`}</div>${n.apply && h`<h2>적용과 결단</h2><div class="body">${rich(n.apply, n.links)}</div>`}</article>
+  <article class="card read"><small><span class="tag k-${n.type}">${M.kindOf(n)}</span>${full(n.date)}</small><h1>${M.noteName(n)}</h1>${(n.ref || n.who || n.church) && h`<p class="mut">${[n.ref, n.who, n.church].filter(Boolean).join(' · ')}</p>`}
+  <div class="body">${n.body ? rich(n.body, n.links) : h`<span class="mut">내용이 없습니다.</span>`}</div>${n.type === 'sermon' ? Object.entries(M.PARTS).map(([k, p]) => n[k]?.trim() && h`<h2>${p.name}</h2>${p.lines ? h`<ul class="plines k-${k}">${M.lines(n[k]).map((t) => h`<li>${rich(t, n.links)}</li>`)}</ul>` : h`<div class="body">${rich(n[k], n.links)}</div>`}`) : ''}</article>
   ${srefs.map((s) => h`<details class="card sref"><summary><span><small>불러온 설교 · ${md(s.date)}</small><strong>${M.noteName(s)}</strong></span></summary>${s.ref && h`<p class="mut">${s.ref}</p>`}<div class="body">${s.body || '정리한 내용이 없습니다.'}</div><a class="link" href="#/n/${s.id}">설교 열기</a></details>`)}
   ${back.length ? h`<section class="card"><h2>${n.type === 'sermon' ? '이 설교를' : '이 글을'} 불러온 글</h2>${back.map(backRow)}</section>` : ''}</div>`;
 }
 export function noteEdit(n) {
   const T = M.NOTE[n.type], sc = `note|${n.id}`, f = (k, ph, type = 'text') => h`<input type="${type}" data-scope="${sc}" data-f="${k}" value="${n[k] || ''}" placeholder="${ph}" aria-label="${ph}">`;
+  const pickF = (k, ph) => h`${raw(`<input type="text" list="dl-${k}" autocomplete="off"`)} data-scope="${sc}" data-f="${k}" value="${n[k] || ''}" placeholder="${ph}" aria-label="${ph}"><datalist id="dl-${k}">${M.used(k, n.id).map((x) => h`<option value="${x}"></option>`)}</datalist>`;
+  const part = (k) => { const p = M.PARTS[k], box = area(sc, k, n[k], p.ph); return p.open ? h`<h3>${p.name}</h3>${box}` : h`<details class="part" data-part="${k}" ${n[k] || ui.parts[n.id + k] ? raw('open') : ''}><summary>${p.name}</summary>${box}</details>`; };
   return h`<div class="narrow"><div class="bar2"><a class="btn soft" href="#/${home4(n.type)}">${icon('left')}목록</a><small class="saved" id="saved"></small><span class="grow"></span><button class="btn pri" data-act="doneNote" data-id="${n.id}" data-type="${n.type}">완료</button></div>
-  <div class="card write"><div class="two"><span class="tag k-${n.type}">${T.name}</span>${f('date', '날짜', 'date')}</div>
+  <div class="card write"><div class="two">${n.type === 'sermon' ? h`<div>${pickF('kind', '설교 종류')}</div>` : h`<span class="tag k-${n.type}">${T.name}</span>`}${f('date', '날짜', 'date')}</div>
   <div class="ttl">${f('title', T.title)}</div>
-  ${n.type === 'sermon' ? h`<div class="two">${f('ref', '본문 말씀 (예: 요한복음 15:1-8)')}${f('who', '설교자')}</div>` : f('ref', '말씀 구절 (선택)')}
+  ${n.type === 'sermon' ? h`${f('ref', '본문 말씀 (예: 요한복음 15:1-8)')}<div class="two"><div>${pickF('who', '설교자')}</div><div>${pickF('church', '교회')}</div></div>` : f('ref', '말씀 구절 (선택)')}
   <div class="sub in"><h3>${T.body}</h3><button class="btn tiny" data-act="atBtn">@ 설교 불러오기</button></div>${area(sc, 'body', n.body, T.body, 'tall')}
-  ${n.type === 'sermon' ? h`<h3>적용과 결단</h3>${area(sc, 'apply', n.apply, '이번 주 삶에 적용할 것')}` : ''}<small class="mut">@를 입력하면 설교나 사랑방원을 불러올 수 있어요. 글은 자동으로 저장됩니다.</small></div></div>`;
+  ${n.type === 'sermon' ? Object.keys(M.PARTS).map(part) : ''}<small class="mut">@를 입력하면 설교나 사랑방원을 불러올 수 있어요. 글은 자동으로 저장됩니다.</small></div></div>`;
 }
 
 // ---------- 훈련 ----------

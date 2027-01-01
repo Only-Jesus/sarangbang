@@ -9,8 +9,27 @@ export const NOTE = {
   pulpit: { name: '강단기도', title: '기도 주제문', body: '기도 내용 정리' },
   medit: { name: '개인 묵상', title: '제목', body: '묵상 내용' },
   thought: { name: '기도 중 생각', title: '제목', body: '사랑방을 위해 기도하며 든 생각' },
-  sermon: { name: '주일 설교', title: '설교 제목', body: '말씀 정리' },
+  sermon: { name: '설교', title: '설교 제목', body: '말씀 정리' },
 };
+// 설교에만 있는 칸. open: 처음부터 보이는 칸, lines: 한 줄에 하나씩 적는 칸(모아 보기가 된다)
+export const PARTS = {
+  quote: { name: '인용할 문구', ph: '기억하고 싶은 문구를 한 줄에 하나씩', lines: true },
+  ask: { name: '질문', ph: '들으면서 생긴 질문을 한 줄에 하나씩', open: true, lines: true },
+  easy: { name: '쉬운 비유', ph: '사랑방원에게 쉽게 설명할 비유나 예화' },
+  apply: { name: '적용과 결단', ph: '이번 주 삶에 적용할 것' },
+  think: { name: '든 생각', ph: '설교를 들으면서 든 생각', open: true },
+};
+const KINDS = ['주일 설교', '수요 예배', '금요 집회', '새벽 기도', '수련회'];
+// 전에 적은 이름을 최근에 쓴 순서로
+export function used(f, except) {
+  const l = notes(['sermon']).filter((n) => n.id !== except).map((n) => n[f]?.trim()).filter(Boolean);
+  return [...new Set([...l, ...(f === 'kind' ? KINDS : [])])];
+}
+export const kindOf = (n) => (n.type === 'sermon' && n.kind?.trim()) || NOTE[n.type].name;
+export const lines = (t) => (t || '').split('\n').map((x) => x.replace(/^\s*(?:[-•*·]|\d+[.)])\s+/, '').trim()).filter(Boolean);
+// 모아 보기의 한 덩어리: 줄마다 적는 칸은 줄로, 나머지는 통째로
+export const pieces = (n, f) => PARTS[f]?.lines ? lines(n?.[f]) : n?.[f]?.trim() ? [n[f].trim()] : [];
+export const noteTexts = (n) => [n.body, ...Object.keys(PARTS).map((k) => n[k])];
 export const CARE_WEEKS = 2;
 
 const byName = (a, b) => a.name.localeCompare(b.name, 'ko');
@@ -69,7 +88,7 @@ export const progText = (t, p) => p?.s === 'done' ? '수료' : p?.s === 'on' ? (
 
 export const notes = (types) => V.all('note').filter((n) => types.includes(n.type)).sort((a, b) => b.date.localeCompare(a.date) || b.u - a.u);
 export const noteName = (n) => n.title?.trim() || `${sd(n.date)} ${NOTE[n.type].name}`;
-export const mentions = (id) => [...V.all('note'), ...V.all('week')].filter((r) => r.links?.some((l) => l.id === id && [r.body, r.apply, r.prayer, r.memo, r.heartT, r.spiritT, r.whyT].some((t) => t?.includes('@' + l.label))))
+export const mentions = (id) => [...V.all('note'), ...V.all('week')].filter((r) => r.links?.some((l) => l.id === id && [...noteTexts(r), r.prayer, r.memo, r.heartT, r.spiritT, r.whyT].some((t) => t?.includes('@' + l.label))))
   .sort((a, b) => b.date.localeCompare(a.date));
 
 // 기간 안의 모든 일정 (생일 자동 포함)
@@ -101,7 +120,7 @@ export function trash() {
   for (const r of V.trashed()) g.set(r.del, [...(g.get(r.del) || []), r]);
   return [...g].sort((a, b) => b[0] - a[0]).map(([at, l]) => {
     const r = l.find((x) => x.c === 'member') || l.find((x) => x.c === 'training') || l[0], who = V.peek(r.mid)?.name || '';
-    const [kind, name] = { member: ['사랑방원', r.name], training: ['훈련', r.name], note: [NOTE[r.type]?.name, r.c === 'note' && noteName(r)], memo: [`${who} 메모`, r.text], care: [`${who} 연락 기록`, r.text || HOW[r.how]], event: ['일정', r.title || [who, EVENT[r.type]].filter(Boolean).join(' ')] }[r.c] || ['기록', who];
+    const [kind, name] = { member: ['사랑방원', r.name], training: ['훈련', r.name], note: [r.c === 'note' && kindOf(r), r.c === 'note' && noteName(r)], memo: [`${who} 메모`, r.text], care: [`${who} 연락 기록`, r.text || HOW[r.how]], event: ['일정', r.title || [who, EVENT[r.type]].filter(Boolean).join(' ')] }[r.c] || ['기록', who];
     return { at, r, kind, name, n: l.length, ids: l.map((x) => x.id), left: Math.max(0, Math.ceil((at + V.KEEP_DAYS * 864e5 - Date.now()) / 864e5)) };
   });
 }
@@ -113,4 +132,4 @@ export const BACKUP_DAYS = 30;
 export const backup = () => { const r = V.get('x-backup'), at = r?.at || ''; return { at, days: at ? Math.max(0, daysBetween(at, today())) : null, due: members().length > 0 && (!at || daysBetween(at, today()) >= BACKUP_DAYS) && !(r?.later > today()) }; };
 export const setBackup = (p) => V.patch('x-backup', { c: 'set' }, p);
 
-export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', moreWeeks: false, todoOpen: localStorage.todo !== '0' };
+export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', sKind: '', sView: 'list', parts: {}, moreWeeks: false, todoOpen: localStorage.todo !== '0' };
