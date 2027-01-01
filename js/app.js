@@ -134,8 +134,8 @@ const acts = {
     const x = (d.id && V.get(d.id)) || { mid: d.mid, k: d.k || 'etc', date: today() };
     openDlg(`${V.get(x.mid)?.name || ''} 메모`, h`${hid({ id: d.id, mid: x.mid })}<div class="two">${fld('날짜', 'date', x.date, 'date')}${sel('종류', 'k', Object.entries(M.MEMO), x.k)}</div><label class="fld"><span>내용</span><textarea name="text" rows="6">${x.text || ''}</textarea></label>${foot(d.id && h`<button type="button" class="btn danger" data-act="memoDel" data-id="${d.id}">삭제</button>`)}`, 'memo');
   },
-  memoDel: (d) => openDlg('이 메모를 삭제할까요?', h`<p class="pre">${V.get(d.id)?.text}</p><p>삭제하면 되돌릴 수 없습니다.</p><footer><button type="button" class="btn danger" data-act="memoKill" data-id="${d.id}">삭제</button><span class="grow"></span><button class="btn pri">그대로 두기</button></footer>`, ''),
-  memoKill: (d) => { V.remove(d.id); closeDlg(); toast('메모를 삭제했습니다.'); },
+  memoDel: (d) => openDlg('이 메모를 삭제할까요?', h`<p class="pre">${V.get(d.id)?.text}</p><p>휴지통에서 30일 동안 되돌릴 수 있습니다.</p><footer><button type="button" class="btn danger" data-act="memoKill" data-id="${d.id}">삭제</button><span class="grow"></span><button class="btn pri">그대로 두기</button></footer>`, ''),
+  memoKill: (d) => { V.remove(d.id); closeDlg(); binned('메모를'); },
   moreWeeks: () => { ui.moreWeeks = true; render(); },
   month: (d) => { const [y, m] = ui.month.split('-').map(Number); ui.month = iso(new Date(y, m - 1 + +d.d, 1)).slice(0, 7); render(); },
   thisMonth: () => { ui.month = today().slice(0, 7); ui.day = today(); render(); },
@@ -165,10 +165,10 @@ const acts = {
   },
   memoReply: () => { const t = $('.ask textarea', dlg).value, er = $('.ask .rerr', dlg); const r = T.isReply(t) && T.readReply(t, imp.sent); if (!r) { er.textContent = 'Claude가 답한 내용 전체를 복사해 붙여 넣어 주세요.'; return; } useReply(r); },
   memoDrop: (d) => { memoRead(); imp.people.splice(+d.i, 1); drawMemo(); },
-  importUndo: () => { for (const u of imp.undo) u.old ? V.patch(u.id, {}, u.old) : V.remove(u.id); const n = imp.count; imp = null; closeDlg(); toast(`방금 넣은 ${n}명을 되돌렸습니다.`); },
-  memberDel: (d) => { const m = V.get(d.id); openDlg(`${m.name} 님을 명단에서 뺄까요?`, h`<p><strong>보관</strong>하면 명단에서만 빠지고 기록은 남습니다. 설정에서 언제든 되돌릴 수 있어요.</p><p><strong>완전히 삭제</strong>하면 출석, 기도제목, 일정, 훈련 기록까지 지워지며 되돌릴 수 없습니다.</p><footer><button type="button" class="btn danger" data-act="memberPurge" data-id="${d.id}">완전히 삭제</button><span class="grow"></span>${m.archived ? '' : h`<button type="button" class="btn pri" data-act="memberArchive" data-id="${d.id}">보관</button>`}</footer>`, ''); },
+  importUndo: () => { for (const u of imp.undo) u.old ? V.patch(u.id, {}, u.old) : V.wipe(u.id); const n = imp.count; imp = null; closeDlg(); toast(`방금 넣은 ${n}명을 되돌렸습니다.`); },
+  memberDel: (d) => { const m = V.get(d.id); openDlg(`${m.name} 님을 명단에서 뺄까요?`, h`<p><strong>보관</strong>하면 명단에서만 빠지고 기록은 남습니다. 설정에서 언제든 되돌릴 수 있어요.</p><p><strong>삭제</strong>하면 출석, 기도제목, 일정, 훈련 기록까지 휴지통으로 옮기고, 30일 뒤 완전히 지웁니다.</p><footer><button type="button" class="btn danger" data-act="memberPurge" data-id="${d.id}">삭제</button><span class="grow"></span>${m.archived ? '' : h`<button type="button" class="btn pri" data-act="memberArchive" data-id="${d.id}">보관</button>`}</footer>`, ''); },
   memberArchive: (d) => { V.patch(d.id, {}, { archived: true }); closeDlg(); go(''); toast('보관했습니다. 설정에서 되돌릴 수 있어요.'); },
-  memberPurge: (d) => { const n = V.get(d.id).name; M.purgeMember(d.id); closeDlg(); go(''); toast(`${n} 님의 기록을 모두 삭제했습니다.`); },
+  memberPurge: (d) => { const n = V.get(d.id).name; M.purgeMember(d.id); closeDlg(); go(''); binned(`${n} 님의 기록을`); },
   unarchive: (d) => { V.patch(d.id, {}, { archived: false }); render(); },
   eventForm: (d) => {
     const e = (d.id && V.get(d.id)) || { type: d.type || 'church', mid: d.mid, date: d.date || (ui.day >= today() ? ui.day : today()) };
@@ -178,13 +178,13 @@ const acts = {
       ${txt('메모 · 나눈 이야기', 'memo', e.memo)}<label class="ck"><input type="checkbox" name="yearly" ${e.yearly ? raw('checked') : ''}>매년 반복</label><label class="ck"><input type="checkbox" name="done" ${e.done ? raw('checked') : ''}>완료함</label>
       ${foot(d.id && h`<button type="button" class="btn danger" data-act="eventDel" data-id="${d.id}">삭제</button>`)}`, 'event');
   },
-  eventDel: (d) => { V.remove(d.id); closeDlg(); toast('일정을 삭제했습니다.'); },
+  eventDel: (d) => { V.remove(d.id); closeDlg(); binned('일정을'); },
   trainForm: (d) => {
     const t = (d.id && V.get(d.id)) || {}, ts = M.trainings(), i = ts.findIndex((x) => x.id === d.id);
     openDlg(d.id ? '훈련 수정' : '훈련 추가', h`${hid({ id: d.id })}${fld('훈련 이름', 'name', t.name, 'text', 'required autocomplete="off"')}<div class="two">${fld('전체 주차 (선택)', 'steps', t.steps, 'number', 'min="1" max="200"')}${sel('순서', 'pos', Array.from({ length: ts.length + (d.id ? 0 : 1) }, (_, k) => [k, `${k + 1}번째`]), d.id ? i : ts.length)}</div>${foot(d.id && h`<button type="button" class="btn danger" data-act="trainDelAsk" data-id="${d.id}">삭제</button>`)}`, 'train');
   },
-  trainDelAsk: (d) => { const t = V.get(d.id); openDlg(`‘${t.name}’ 훈련을 삭제할까요?`, h`<p>모든 사람의 이 훈련 수강 기록도 함께 지워지며 되돌릴 수 없습니다.</p><footer><span class="grow"></span><button type="button" class="btn danger" data-act="trainDel" data-id="${d.id}">삭제</button></footer>`, ''); },
-  trainDel: (d) => { V.all('prog').filter((p) => p.tid === d.id).forEach((p) => V.remove(p.id)); V.remove(d.id); closeDlg(); },
+  trainDelAsk: (d) => { const t = V.get(d.id); openDlg(`‘${t.name}’ 훈련을 삭제할까요?`, h`<p>모든 사람의 이 훈련 수강 기록도 함께 지웁니다. 휴지통에서 30일 동안 되돌릴 수 있습니다.</p><footer><span class="grow"></span><button type="button" class="btn danger" data-act="trainDel" data-id="${d.id}">삭제</button></footer>`, ''); },
+  trainDel: (d) => { V.remove(d.id, ...V.all('prog').filter((p) => p.tid === d.id).map((p) => p.id)); closeDlg(); binned('훈련을'); },
   trainSeed: () => { ['새가족반', '일대일 양육', '제자훈련', '사역훈련'].forEach((name, order) => V.patch(uid('t'), { c: 'training', name, order }, {})); render(); },
   progForm: (d) => {
     const t = V.get(d.tid), m = V.get(d.mid), p = M.prog(d.tid, d.mid) || {};
@@ -193,15 +193,27 @@ const acts = {
   },
   atBtn: () => { const t = $('textarea[data-f=body]'); t.focus(); const b = t.value.slice(0, t.selectionStart); t.setRangeText((b && !/\s$/.test(b) ? ' ' : '') + '@', t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input', { bubbles: true })); },
   doneNote: (d) => V.get(d.id) ? go('n/' + d.id, true) : go(d.type === 'sermon' ? 'sermon' : 'pray', true),
-  delNote: (d) => openDlg('이 글을 삭제할까요?', h`<p>${M.noteName(V.get(d.id))}</p><p>삭제하면 되돌릴 수 없습니다.</p><footer><span class="grow"></span><button type="button" class="btn danger" data-act="delNoteYes" data-id="${d.id}">삭제</button></footer>`, ''),
-  delNoteYes: (d) => { const t = V.get(d.id).type; V.remove(d.id); closeDlg(); go(t === 'sermon' ? 'sermon' : 'pray', true); },
+  delNote: (d) => openDlg('이 글을 삭제할까요?', h`<p>${M.noteName(V.get(d.id))}</p><p>휴지통에서 30일 동안 되돌릴 수 있습니다.</p><footer><span class="grow"></span><button type="button" class="btn danger" data-act="delNoteYes" data-id="${d.id}">삭제</button></footer>`, ''),
+  delNoteYes: (d) => { const t = V.get(d.id).type; V.remove(d.id); closeDlg(); go(t === 'sermon' ? 'sermon' : 'pray', true); binned('글을'); },
   pref: (d) => { pref[d.k] = d.k === 'lockMin' ? +d.v : d.v; localStorage[d.k] = d.v; applyTheme(); touchIdle(); render(); },
   pinForm: () => openDlg('비밀번호 변경', h`<p>이 기기에서 쓰는 숫자 4자리만 바뀝니다.</p>${pin('old', '지금 비밀번호')}${pin2}${foot('', '변경')}`, 'pin'),
   codeShow: () => openDlg('연결 코드 보기', h`${pin('pin', '비밀번호')}${foot('', '보기')}`, 'codeShow'),
   codeNew: () => openDlg('연결 코드 새로 만들기', h`<p>예전 코드는 쓸 수 없게 됩니다. 이미 연결된 다른 기기에서는 새 코드를 한 번 넣어야 할 수 있어요.</p>${pin('pin', '비밀번호')}${foot('', '새로 만들기')}`, 'codeNew'),
   joinForm: () => openDlg('다른 기기의 사랑방과 연결', h`<p>이 기기의 기록은 지워지지 않고 함께 합쳐집니다.</p>${codeField}${pin('pin', '이 기기의 비밀번호')}${foot('', '연결하기')}`, 'join'),
-  backup: async () => { const u = URL.createObjectURL(new Blob([await V.exportFile()], { type: 'application/json' })), a = Object.assign(document.createElement('a'), { href: u, download: `사랑방-백업-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); },
+  backup: async () => { const u = URL.createObjectURL(new Blob([await V.exportFile()], { type: 'application/json' })), a = Object.assign(document.createElement('a'), { href: u, download: `사랑방-백업-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); M.setBackup({ at: today(), later: '' }); render(); toast('백업 파일을 만들었습니다. 내려받은 파일을 안전한 곳에 두세요.'); },
+  backupLater: () => { M.setBackup({ later: addDays(today(), 7) }); render(); },
+  binBack: (d) => {
+    const t = M.trash().find((x) => x.at === +d.at); if (!t) return render();
+    if (M.orphan(t)) { const m = V.peek(t.r.mid); return toast(m?.name ? `먼저 ${m.name} 님을 되돌려 주세요.` : '이 기록의 사람이 이미 지워져 되돌릴 수 없습니다.'); }
+    V.restore(...t.ids); render(); toast('되돌렸습니다.');
+  },
+  binAsk: (d) => { const t = d.at && M.trash().find((x) => x.at === +d.at); openDlg(t ? '지금 완전히 지울까요?' : '휴지통을 비울까요?', h`${t ? h`<p class="pre clip2">${t.name || t.kind}</p>` : ''}<p>동기화하는 모든 기기에서 지워지며 되돌릴 수 없습니다. 이미 저장해 둔 백업 파일에는 남아 있습니다.</p><footer><button type="button" class="btn danger" data-act="binKill" data-at="${d.at || ''}">완전히 지우기</button><span class="grow"></span><button class="btn pri">그대로 두기</button></footer>`, 'ok'); },
+  binKill: (d) => {
+    const l = M.trash().filter((x) => !d.at || x.at === +d.at), people = l.filter((x) => x.r.c === 'member').map((x) => x.r.id);
+    V.wipe(...l.flatMap((x) => x.ids), ...V.trashed().filter((r) => people.includes(r.mid)).map((r) => r.id)); closeDlg(); toast('완전히 지웠습니다.');
+  },
 };
+const binned = (what) => toast(`${what} 휴지통으로 옮겼습니다. 설정에서 30일 안에 되돌릴 수 있어요.`);
 
 let restoreText = '', imp = null;
 const doneDlg = (n = imp.undo.length) => openDlg(`${imp.count = n}명을 넣었습니다`, h`<p>명단에서 이름을 누르면 내용을 확인하고 고칠 수 있어요. 생일은 캘린더에도 표시됩니다.</p><footer><button type="button" class="btn danger" data-act="importUndo">되돌리기</button><span class="grow"></span><button class="btn pri">확인</button></footer>`, 'ok');

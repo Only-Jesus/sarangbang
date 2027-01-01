@@ -43,22 +43,79 @@ export const localState = async () => { const v = await load(); return !v ? 'non
 export const get = (id) => { const r = S?.recs[id]; return r && !r.del ? r : null; };
 export const all = (c) => S ? Object.values(S.recs).filter((r) => r.c === c && !r.del) : [];
 
-function touch(rec) {
-  const old = S.recs[rec.id];
-  rec.u = Math.max(Date.now(), (old?.u || 0) + 1);
-  S.recs[rec.id] = rec; S.dirty = true; S.edits++;
-  schedule();
-}
-export function patch(id, defaults, p) { touch({ ...defaults, ...(get(id) || {}), ...p, id }); return get(id); }
-export function remove(id) { const r = get(id); if (r) touch({ id, c: r.c, del: true }); }
+// 칸마다 고친 시각을 _t 에 함께 둔다: { u: 기록의 u, b: 따로 적지 않은 칸의 시각, f: { 칸: 시각 } }
+// _t.u 가 기록의 u 와 다르면 예전 버전이 고친 것이므로, 기록 전체를 u 에 고친 것으로 본다.
+const META = ['id', 'u', '_t'];
+const fresh = (r) => r._t?.u === r.u;
+const when = (r, k) => fresh(r) ? r._t.f[k] ?? r._t.b : r.u;
+const bare = (r) => !!r.del && !fresh(r);          // 내용까지 지운 기록
+const str = (x) => JSON.stringify(x ?? '');
+const blank = (x) => x === '' || x === false || x == null || (Array.isArray(x) && !x.length);
 
+function put(rec) { S.recs[rec.id] = rec; S.dirty = true; S.edits++; schedule(); }
+function write(id, p) {
+  const prev = S.recs[id], old = prev && !bare(prev) ? prev : null, u = Math.max(Date.now(), (prev?.u || 0) + 1);
+  const rec = { ...old, id }, f = old && fresh(old) ? { ...old._t.f } : {}, b = !old ? u : fresh(old) ? old._t.b : old.u;
+  let n = 0;
+  for (const [k, x] of Object.entries(p)) {
+    if (META.includes(k) || (old && (k in old ? str(old[k]) === str(x) : blank(x)))) continue;
+    rec[k] = x ?? ''; f[k] = !old && blank(x) ? 0 : u; n++;   // 처음부터 빈 칸은 다른 기기가 적은 내용을 이기지 못한다
+  }
+  if (old && !n) return;
+  rec.u = u; rec._t = { u, b, f }; put(rec);
+}
+export function patch(id, defaults, p) {
+  const old = S.recs[id], d = old && !bare(old) ? Object.fromEntries(Object.entries(defaults).filter(([k]) => !(k in old))) : defaults;
+  write(id, { ...d, ...p, ...(old?.del && !bare(old) ? { del: 0 } : {}) });
+  return get(id);
+}
+
+// ---------- 휴지통 ----------
+export const KEEP_DAYS = 30;
+let lastDel = 0;
+export const peek = (id) => S?.recs[id] || null;
+export const trashed = () => S ? Object.values(S.recs).filter((r) => r.del && !bare(r)) : [];
+// 함께 지운 기록은 같은 시각을 갖는다
+export function remove(...ids) { lastDel = Math.max(Date.now(), lastDel + 1); for (const id of ids) if (get(id)) write(id, { del: lastDel }); }
+export function restore(...ids) { for (const id of ids) { const r = S.recs[id]; if (r?.del && !bare(r)) write(id, { del: 0 }); } }
+export function wipe(...ids) { for (const id of ids) { const r = S.recs[id]; if (r && !bare(r)) put({ id, c: r.c, del: true, u: Math.max(Date.now(), r.u + 1) }); } }
+// 기한이 지난 기록의 내용을 지운다. 어느 기기에서 해도 같은 결과가 되도록 u 는 1만 올린다.
+function sweep() { const t = Date.now() - KEEP_DAYS * 864e5; for (const r of trashed()) if (r.del < t) put({ id: r.id, c: r.c, del: true, u: r.u + 1 }); }
+
+// ---------- 합치기 ----------
+// 같은 기록은 칸마다 나중에 고친 쪽을 남긴다. 어느 쪽에서 합쳐도 결과가 같다.
+const linkKey = (l) => `${l.id}|${l.label}`;
+function joinLinks(a, b) {
+  const m = new Map([...a, ...b].map((l) => [linkKey(l), l]));
+  if (m.size === a.length && m.size === b.length) return str(a) > str(b) ? a : b;
+  return m.size === a.length ? a : m.size === b.length ? b : [...m.keys()].sort().map((k) => m.get(k));
+}
+export function mergeRec(a, b) {
+  if (bare(a) || bare(b)) return a.u === b.u ? (bare(a) ? a : b) : a.u > b.u ? a : b;
+  const u = Math.max(a.u, b.u), out = { id: a.id, u, _t: { u, b: 0, f: {} } };
+  let isA = a.u === u, isB = b.u === u;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (META.includes(k)) continue;
+    const ta = k in a ? when(a, k) : -1, tb = k in b ? when(b, k) : -1;
+    const x = ta < 0 ? b[k] : tb < 0 ? a[k] : Array.isArray(a[k]) && Array.isArray(b[k]) ? joinLinks(a[k], b[k])
+      : ta === tb ? (str(a[k]) > str(b[k]) ? a[k] : b[k]) : ta > tb ? a[k] : b[k];
+    const t = Math.max(ta, tb);
+    out[k] = x; out._t.f[k] = t;
+    isA &&= ta === t && str(a[k]) === str(x); isB &&= tb === t && str(b[k]) === str(x);
+  }
+  return isA ? a : isB ? b : out;
+}
+// changed: 이 기기의 기록이 바뀌었는지, ahead: 상대에게 없는 내용이 이 기기에 있는지
 function merge(recs) {
-  let changed = false;
+  let changed = false, ahead = Object.keys(S.recs).some((id) => !recs[id]);
   for (const r of Object.values(recs)) {
     const mine = S.recs[r.id];
-    if (!mine || r.u > mine.u) { S.recs[r.id] = r; changed = true; }
+    if (!mine) { S.recs[r.id] = r; changed = true; continue; }
+    const m = mergeRec(r, mine);
+    if (m !== r) ahead = true;
+    if (m !== mine && str(m) !== str(mine)) { S.recs[r.id] = m; changed = true; }
   }
-  return changed;
+  return { changed, ahead };
 }
 
 // ---------- 저장 ----------
@@ -80,7 +137,7 @@ function persist(readOnly = false) {
       try { data = await C.openJson(s.dek, cur); } catch { /* 다른 보관함 */ }
       if (S !== s) return;
       if (data) {
-        const changed = merge(data.recs);
+        const { changed } = merge(data.recs);
         if ((cur.header.at || 0) > (s.header.at || 0)) { s.header = cur.header; s.cred = data.cred; }
         if (!s.pinNew) s.pin = cur.pin;
         s.rev = Math.max(s.rev, cur.rev); s.dirty ||= cur.dirty; s.stamp = cur.stamp;
@@ -157,10 +214,9 @@ async function doSync() {
         let data;
         try { data = await C.openJson(s.dek, remote); } catch { fail('RELOGIN'); }
         if (S !== s) return;
-        const mineNewer = Object.values(s.recs).some((r) => !data.recs[r.id] || data.recs[r.id].u < r.u);
-        const changed = merge(data.recs);
+        const { changed, ahead } = merge(data.recs);
         if ((remote.header.at || 0) >= (s.header.at || 0)) { s.header = remote.header; if (data.cred) s.cred = data.cred; } else s.dirty = true;
-        s.rev = remote.rev; s.dirty ||= mineNewer;
+        s.rev = remote.rev; s.dirty ||= ahead;
         await persist();
         if (changed) emit('data');
       } else if (rev === 0) { s.rev = 0; s.dirty = true; }
@@ -236,7 +292,7 @@ async function setPin(pin) {
 }
 
 // ---------- 열기 · 잠그기 ----------
-const open = (dek, header, data, v = {}) => { S = { dek, header, pin: v.pin, recs: data.recs || {}, cred: data.cred, rev: v.rev || 0, dirty: !!v.dirty, stamp: v.stamp, edits: 0 }; };
+const open = (dek, header, data, v = {}) => { S = { dek, header, pin: v.pin, recs: data.recs || {}, cred: data.cred, rev: v.rev || 0, dirty: !!v.dirty, stamp: v.stamp, edits: 0 }; sweep(); };
 const shut = () => { clearTimeout(saveT); clearTimeout(syncT); S = null; cloud = null; status = 'local'; };
 const makeCred = async (code) => ({ code: C.showCode(code), sec: await C.authSecret(code, CONFIG.account) });
 
@@ -277,7 +333,7 @@ export async function openWithCode(code, pin) {
   let mine = null;
   if (v) { try { mine = await C.openJson(r.dek, v); } catch { await store(v, 'vault-old-' + Date.now()); } }
   open(r.dek, r.header, { ...r.data, cred: r.cred }, { rev: r.rev, stamp: v?.stamp });
-  if (mine) { merge(mine.recs); S.dirty = !!v.dirty; }
+  if (mine) S.dirty = merge(mine.recs).changed || !!v.dirty;
   await setPin(pin); await persist(); setStatus('synced'); syncNow();
 }
 async function fetchByCode(code) {
@@ -334,8 +390,10 @@ export async function importFile(text, code) {
   let n = 0;
   for (const r of Object.values(recs)) {
     if (r.del) continue;
-    const mine = S.recs[r.id];
-    if (!mine || mine.del || r.u > mine.u) { touch({ ...r }); n++; }   // 지워진 기록은 되살리고, 더 최신인 기록은 둔다
+    const mine = S.recs[r.id];                  // 지워진 기록은 되살리고, 칸마다 더 최근에 고친 내용을 남긴다
+    const m = !mine || bare(mine) ? { ...r, u: Math.max(r.u, (mine?.u || 0) + 1) } : mergeRec(mine, r);
+    if (m !== mine) { put(m); n++; }
+    if (m.del) { write(r.id, { del: 0 }); if (m === mine) n++; }
   }
   emit('data'); return n;
 }

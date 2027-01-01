@@ -1,6 +1,6 @@
 // 사랑방 도메인: 기록 종류와 계산
 import * as V from './vault.js';
-import { iso, ymd, parse, today, addDays, sundayOf, validDate, sd } from './util.js';
+import { iso, ymd, parse, today, addDays, sundayOf, validDate, sd, daysBetween } from './util.js';
 
 export const HEART = ['힘듦', '지침', '보통', '좋음', '기쁨'];
 export const SPIRIT = ['메마름', '약함', '보통', '회복', '충만'];
@@ -70,8 +70,25 @@ export function agenda(from, to) {
 }
 
 export function purgeMember(mid) {
-  for (const c of ['week', 'prog', 'event', 'memo']) for (const r of V.all(c)) if (r.mid === mid) V.remove(r.id);
-  V.remove(mid);
+  V.remove(mid, ...['week', 'prog', 'event', 'memo'].flatMap((c) => V.all(c)).filter((r) => r.mid === mid).map((r) => r.id));
 }
+
+// 휴지통: 함께 지운 기록은 한 줄로 묶는다
+export function trash() {
+  const g = new Map();
+  for (const r of V.trashed()) g.set(r.del, [...(g.get(r.del) || []), r]);
+  return [...g].sort((a, b) => b[0] - a[0]).map(([at, l]) => {
+    const r = l.find((x) => x.c === 'member') || l.find((x) => x.c === 'training') || l[0], who = V.peek(r.mid)?.name || '';
+    const [kind, name] = { member: ['사랑방원', r.name], training: ['훈련', r.name], note: [NOTE[r.type]?.name, r.c === 'note' && noteName(r)], memo: [`${who} 메모`, r.text], event: ['일정', r.title || [who, EVENT[r.type]].filter(Boolean).join(' ')] }[r.c] || ['기록', who];
+    return { at, r, kind, name, n: l.length, ids: l.map((x) => x.id), left: Math.max(0, Math.ceil((at + V.KEEP_DAYS * 864e5 - Date.now()) / 864e5)) };
+  });
+}
+// 사람이나 훈련이 없으면 되돌려도 보이지 않는 기록인지
+export const orphan = (t) => ['memo', 'week', 'prog'].includes(t.r.c) && !V.get(t.r.mid);
+
+// 백업: 마지막 날짜와 알림 미루기는 기기끼리 함께 쓴다
+export const BACKUP_DAYS = 30;
+export const backup = () => { const r = V.get('x-backup'), at = r?.at || ''; return { at, days: at ? Math.max(0, daysBetween(at, today())) : null, due: members().length > 0 && (!at || daysBetween(at, today()) >= BACKUP_DAYS) && !(r?.later > today()) }; };
+export const setBackup = (p) => V.patch('x-backup', { c: 'set' }, p);
 
 export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', moreWeeks: false };
