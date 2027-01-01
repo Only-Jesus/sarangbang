@@ -6,6 +6,7 @@ import * as I from './importer.js';
 import * as T from './memo.js';
 import * as F from './files.js';
 import * as K from './keywords.js';
+import * as D from './fmt.js';
 const { ui } = M, $ = (s, r = document) => r.querySelector(s), root = $('#app'), dlg = $('#dlg'), menu = $('#mention');
 
 // ---------- 기기별 환경 ----------
@@ -139,8 +140,9 @@ const acts = {
   sView: (d) => { ui.sView = d.v; render(); }, sKind: (d) => { ui.sKind = d.v; render(); },
   copyLine: async (d) => {
     const n = V.get(d.id), t = M.pieces(n, d.f)[+d.i]; if (!t) return;
-    try { await navigator.clipboard.writeText(`${t}\n- ${[M.noteName(n), n.who, n.ref].filter(Boolean).join(', ')}`); toast('출처와 함께 복사했습니다.'); } catch { toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); }
+    try { await navigator.clipboard.writeText(`${D.strip(t)}\n- ${[M.noteName(n), n.who, n.ref].filter(Boolean).join(', ')}`); toast('출처와 함께 복사했습니다.'); } catch { toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); }
   },
+  fmt: (d) => decorate(d.k, d.v),
   tagGo: (d) => { Object.assign(ui, { sView: 'tags', sTag: d.v, qs: '' }); if (route()[0] === 'sermon') { render(); scrollTo(0, 0); } else go('sermon'); },
   kwAdd: (d) => addTags([d.v]), kwDel: (d) => setTags(curTags().filter((t) => t !== d.v)),
   kwAi: (d) => {
@@ -472,6 +474,37 @@ function save(el, p) {
   if (isNew && route()[0] === 'new') { history.replaceState(null, '', `#/n/${a}/edit`); curHash = location.hash; }
   return r;
 }
+
+// ---------- 글 꾸미기 ----------
+let ft = null;
+// 바뀐 부분만 고쳐 넣는다. 되돌리기(Ctrl+Z)가 되도록 입력한 것처럼 넣는다
+function rewrite(t, r) {
+  const o = t.value, n = r.text; let a = 0, z = 0;
+  while (a < o.length && a < n.length && o[a] === n[a]) a++;
+  while (z < o.length - a && z < n.length - a && o[o.length - 1 - z] === n[n.length - 1 - z]) z++;
+  t.focus({ preventScroll: true });
+  if (o !== n) {
+    t.setSelectionRange(a, o.length - z); let ok = false;
+    try { ok = document.execCommand('insertText', false, n.slice(a, n.length - z)); } catch { /* 아래에서 직접 넣는다 */ }
+    if (!ok || t.value !== n) { t.value = n; t.dispatchEvent(new Event('input', { bubbles: true })); }
+  }
+  t.setSelectionRange(r.s, r.e); closeMenu();
+}
+function decorate(k, v) {
+  const t = document.activeElement?.matches?.('[data-fmt]') ? document.activeElement : ft?.isConnected ? ft : null;
+  const r = t && D.apply(t.value, t.selectionStart, t.selectionEnd, k, v, (recOf(t)?.links || []).map((l) => l.label));
+  if (r) rewrite(t, r); else toast('꾸밀 글을 먼저 골라 주세요.');
+}
+document.addEventListener('focusin', (e) => { if (e.target.matches('textarea')) ft = e.target.matches('[data-fmt]') ? e.target : null; });
+for (const k of ['pointerdown', 'mousedown']) document.addEventListener(k, (e) => { if (e.target.closest?.('.fmt')) e.preventDefault(); });
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing || !e.target.matches?.('[data-fmt]')) return;
+  const k = { KeyB: 'b', KeyU: 'u' }[e.code]; if (k) { e.preventDefault(); decorate(k); }
+});
+document.addEventListener('beforeinput', (e) => {
+  const t = e.target; if (!/^insert(LineBreak|Paragraph)$/.test(e.inputType) || !e.cancelable || e.isComposing || !t.matches?.('[data-fmt]') || t.selectionStart !== t.selectionEnd) return;
+  const r = D.breakLine(t.value, t.selectionStart); if (r) { e.preventDefault(); rewrite(t, r); }
+});
 
 // ---------- @ 불러오기 ----------
 let mt = null, mItems = [], mi = 0;

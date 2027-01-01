@@ -1,6 +1,7 @@
 // 사랑방 도메인: 기록 종류와 계산
 import * as V from './vault.js';
 import * as K from './keywords.js';
+import { strip } from './fmt.js';
 import { iso, ymd, parse, today, addDays, sundayOf, validDate, sd, daysBetween } from './util.js';
 
 export const HEART = ['힘듦', '지침', '보통', '좋음', '기쁨'];
@@ -41,7 +42,7 @@ export function related(n) {
 }
 // 모아 보기의 한 덩어리: 줄마다 적는 칸은 줄로, 나머지는 통째로
 export const pieces = (n, f) => PARTS[f]?.lines ? lines(n?.[f]) : n?.[f]?.trim() ? [n[f].trim()] : [];
-export const noteTexts = (n) => [n.body, ...Object.keys(PARTS).map((k) => n[k])];
+export const noteTexts = (n) => [n.body, ...Object.keys(PARTS).map((k) => n[k])].map(strip);
 export const CARE_WEEKS = 2;
 
 const byName = (a, b) => a.name.localeCompare(b.name, 'ko');

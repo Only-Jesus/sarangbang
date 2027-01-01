@@ -1,4 +1,5 @@
 // 설교 키워드: 기기 안에서 후보를 뽑고, 원하면 Claude 에게 부탁할 글을 만들고 답을 읽는다.
+import { strip } from './fmt.js';
 export const MAX = 5;
 // 자주 쓰는 말씀 낱말. 오른쪽은 글에서 찾을 어근
 const LEX = Object.entries({
@@ -21,7 +22,7 @@ export const split = (t) => [...new Set((t || '').split(/[,#\n/]/).map((x) => x.
 
 // n: 설교, known: 다른 설교에 이미 쓴 키워드
 export function suggest(n, known = [], max = 8) {
-  const title = n.title || '', body = [n.body, n.quote, n.apply, n.easy, n.ask, n.think].filter(Boolean).join('\n').replace(/@\S+/g, ' '), all = title + '\n' + body, score = new Map();
+  const title = n.title || '', body = [n.body, n.quote, n.apply, n.easy, n.ask, n.think].filter(Boolean).map(strip).join('\n').replace(/@\S+/g, ' '), all = title + '\n' + body, score = new Map();
   const add = (w, s) => score.set(w, (score.get(w) || 0) + s);
   const count = (t, re) => (t.match(re) || []).length;
   for (const [w, re] of LEX) { const c = count(body, re) + count(title, re) * 3; if (c) add(w, c * 1.5 + 0.5); }
@@ -45,7 +46,7 @@ export function prompt(list, known, names) {
   const hide = (t) => [...names].sort((a, b) => b.length - a.length).reduce((s, n) => n ? s.split(n).join('○○') : s, t).replace(PHONE, '(전화번호)');
   const used = []; let body = '';
   for (const n of list) {
-    const t = `[${key(n.id)}]\n제목: ${n.title || '(없음)'}\n본문: ${n.ref || '(없음)'}\n${[n.body, n.quote, n.apply].filter(Boolean).join('\n')}`.slice(0, 9000);
+    const t = `[${key(n.id)}]\n제목: ${n.title || '(없음)'}\n본문: ${n.ref || '(없음)'}\n${[n.body, n.quote, n.apply].filter(Boolean).map(strip).join('\n')}`.slice(0, 9000);
     if (used.length && body.length + t.length > LIMIT) break;
     body += (body ? '\n\n' : '') + t; used.push(n);
   }
