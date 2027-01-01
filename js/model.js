@@ -22,6 +22,16 @@ export const patchWeek = (date, mid, p) => V.patch(weekId(date, mid), { c: 'week
 export const weeksOf = (mid) => V.all('week').filter((w) => w.mid === mid).sort((a, b) => b.date.localeCompare(a.date));
 export const hasText = (w) => !!(w.prayer || w.memo || w.heartT || w.spiritT || w.heart || w.spirit);
 
+// 날짜별로 쌓이는 메모
+export const MEMO = { pray: '기도', faith: '신앙 · 영성', etc: '메모' };
+export const memosOf = (mid) => V.all('memo').filter((x) => x.mid === mid).sort((a, b) => b.date.localeCompare(a.date) || b.u - a.u);
+// 한 사람의 기도 기록: 주간 기도제목 + 기도 메모 + 그 사람을 @로 언급한 기도·묵상 글
+export const prayers = (mid) => [
+  ...weeksOf(mid).filter((w) => w.prayer).map((w) => ({ date: w.date, k: 'week', r: w })),
+  ...memosOf(mid).filter((x) => x.k === 'pray').map((x) => ({ date: x.date, k: 'memo', r: x })),
+  ...mentions(mid).filter((n) => n.c === 'note' && n.type !== 'sermon').map((n) => ({ date: n.date, k: 'note', r: n })),
+].sort((a, b) => a.date.localeCompare(b.date));
+
 // 연속 결석: 예배 출석을 표시한 주만 센다. 표시하지 않은 주는 건너뛴다.
 export function absence(mid) {
   const ws = weeksOf(mid).filter((w) => w.worship && w.date <= today());
@@ -60,8 +70,8 @@ export function agenda(from, to) {
 }
 
 export function purgeMember(mid) {
-  for (const c of ['week', 'prog', 'event']) for (const r of V.all(c)) if (r.mid === mid) V.remove(r.id);
+  for (const c of ['week', 'prog', 'event', 'memo']) for (const r of V.all(c)) if (r.mid === mid) V.remove(r.id);
   V.remove(mid);
 }
 
-export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', q: '', qs: '', moreWeeks: false };
+export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', moreWeeks: false };

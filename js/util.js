@@ -23,6 +23,7 @@ const WD = '일월화수목금토';
 export const md = (s) => { const d = parse(s); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
 export const mdw = (s) => `${md(s)} (${WD[parse(s).getDay()]})`;
 export const sd = (s) => { const d = parse(s); return `${d.getMonth() + 1}/${d.getDate()}`; };
+export const weekNo = (s) => { const d = parse(s); return `${d.getMonth() + 1}월 ${Math.ceil(d.getDate() / 7)}주차`; };   // s 는 주일 날짜
 export const full = (s) => `${parse(s).getFullYear()}년 ${mdw(s)}`;
 export const validDate = (s) => /^\d{4}-\d\d-\d\d$/.test(s || '') && iso(parse(s)) === s;
 export const uid = (p) => `${p}-${crypto.randomUUID()}`;

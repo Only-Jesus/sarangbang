@@ -124,20 +124,29 @@ const acts = {
   att: (d) => { const v = M.week(ui.week, d.mid)?.[d.f]; M.patchWeek(ui.week, d.mid, { [d.f]: v === d.v ? '' : d.v }); render(); },
   allIn: () => { for (const m of M.members()) { const w = M.week(ui.week, m.id); if (!w?.worship) M.patchWeek(ui.week, m.id, { worship: 'y', group: w?.group || 'y' }); } render(); toast('체크하지 않은 인원을 모두 출석으로 표시했습니다.'); },
   level: (d) => { const mid = route()[1], v = M.week(ui.week, mid)?.[d.f]; M.patchWeek(ui.week, mid, { [d.f]: v === +d.v ? 0 : +d.v }); render(); },
+  logF: (d) => { ui.logF = d.v; ui.moreWeeks = false; render(); },
+  prayView: (d) => { ui.prayView = d.v; render(); }, prayMid: (d) => { ui.prayMid = d.v; render(); }, prayOrder: () => { ui.prayNew = !ui.prayNew; render(); },
+  prayWho: (d) => { Object.assign(ui, { prayCat: 'member', prayView: 'who', prayMid: d.mid, q: '' }); go('pray'); },
+  memoForm: (d) => {
+    const x = (d.id && V.get(d.id)) || { mid: d.mid, k: d.k || 'etc', date: today() };
+    openDlg(`${V.get(x.mid)?.name || ''} 메모`, h`${hid({ id: d.id, mid: x.mid })}<div class="two">${fld('날짜', 'date', x.date, 'date')}${sel('종류', 'k', Object.entries(M.MEMO), x.k)}</div><label class="fld"><span>내용</span><textarea name="text" rows="6">${x.text || ''}</textarea></label>${foot(d.id && h`<button type="button" class="btn danger" data-act="memoDel" data-id="${d.id}">삭제</button>`)}`, 'memo');
+  },
+  memoDel: (d) => openDlg('이 메모를 삭제할까요?', h`<p class="pre">${V.get(d.id)?.text}</p><p>삭제하면 되돌릴 수 없습니다.</p><footer><button type="button" class="btn danger" data-act="memoKill" data-id="${d.id}">삭제</button><span class="grow"></span><button class="btn pri">그대로 두기</button></footer>`, ''),
+  memoKill: (d) => { V.remove(d.id); closeDlg(); toast('메모를 삭제했습니다.'); },
   moreWeeks: () => { ui.moreWeeks = true; render(); },
   month: (d) => { const [y, m] = ui.month.split('-').map(Number); ui.month = iso(new Date(y, m - 1 + +d.d, 1)).slice(0, 7); render(); },
   thisMonth: () => { ui.month = today().slice(0, 7); ui.day = today(); render(); },
   day: (d) => { ui.day = d.d; render(); }, evFilter: (d) => { ui.evFilter = d.v; render(); },
   prayCat: (d) => { ui.prayCat = d.v; render(); },
   copyPray: async (d) => {
-    const l = M.members().map((m) => [m.name, M.week(d.d, m.id)?.prayer]).filter((x) => x[1]);
+    const l = M.members().map((m) => [m.name, M.prayers(m.id).filter((x) => x.k !== 'note' && sundayOf(x.date) === d.d).map((x) => x.r.prayer || x.r.text).join('\n')]).filter((x) => x[1]);
     try { await navigator.clipboard.writeText(`[${md(d.d)} 주일 기도제목]\n\n` + l.map(([n, p]) => `${n}\n${p}`).join('\n\n')); toast('기도제목을 복사했습니다.'); } catch { toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); }
   },
   memberForm: (d) => {
     const m = (d.id && V.get(d.id)) || {};
     openDlg(d.id ? '인적사항 수정' : '사랑방원 추가', h`${hid({ id: d.id })}${fld('이름', 'name', m.name, 'text', 'required autocomplete="off"')}
       <div class="three">${fld('태어난 해', 'by', m.by, 'number', 'min="1900" max="2100" placeholder="선택"')}${sel('월', 'bm', nums(12, '월'), m.bm)}${sel('일', 'bd', nums(31, '일'), m.bd)}</div>
-      ${fld('연락처', 'phone', m.phone, 'tel', 'autocomplete="off"')}${txt('하는 일 · 학교', 'job', m.job)}${txt('사는 곳', 'home', m.home)}${fld('사랑방 등록일', 'joined', m.joined, 'date')}${Object.entries(T.TEXT).slice(2).map(([k, l]) => txt(l, k, m[k]))}${m.raw ? txt('원문 메모', 'raw', m.raw) : ''}
+      ${fld('연락처', 'phone', m.phone, 'tel', 'autocomplete="off"')}${txt('하는 일 · 학교', 'job', m.job)}${txt('사는 곳', 'home', m.home)}${fld('사랑방 등록일', 'joined', m.joined, 'date')}${Object.entries(T.TEXT).slice(2).map(([k, l]) => txt(l, k, m[k]))}${m.raw ? txt('날짜 없이 보관된 메모', 'raw', m.raw) : ''}
       ${foot(d.id && h`<button type="button" class="btn danger" data-act="memberDel" data-id="${d.id}">명단에서 빼기</button>`)}`, 'member');
   },
   importForm: (d) => openDlg('붙여넣어 한 번에 추가', h`${hid({ who: d.who })}<p>${d.who ? h`<strong>${d.who}</strong> 님에 대해 적어 둔 메모를 그대로 붙여 넣으세요.` : '적어 둔 메모나 엑셀 표를 그대로 붙여 넣으세요. 알아서 구분합니다.'}</p>
@@ -150,7 +159,7 @@ const acts = {
   },
   memoReply: () => { const t = $('.ask textarea', dlg).value, er = $('.ask .rerr', dlg); const r = T.isReply(t) && T.readReply(t, imp.sent); if (!r) { er.textContent = 'Claude가 답한 내용 전체를 복사해 붙여 넣어 주세요.'; return; } useReply(r); },
   memoDrop: (d) => { memoRead(); imp.people.splice(+d.i, 1); drawMemo(); },
-  importUndo: () => { for (const u of imp.undo) u.old ? V.patch(u.id, {}, u.old) : V.remove(u.id); const n = imp.undo.length; imp = null; closeDlg(); toast(`방금 넣은 ${n}명을 되돌렸습니다.`); },
+  importUndo: () => { for (const u of imp.undo) u.old ? V.patch(u.id, {}, u.old) : V.remove(u.id); const n = imp.count; imp = null; closeDlg(); toast(`방금 넣은 ${n}명을 되돌렸습니다.`); },
   memberDel: (d) => { const m = V.get(d.id); openDlg(`${m.name} 님을 명단에서 뺄까요?`, h`<p><strong>보관</strong>하면 명단에서만 빠지고 기록은 남습니다. 설정에서 언제든 되돌릴 수 있어요.</p><p><strong>완전히 삭제</strong>하면 출석, 기도제목, 일정, 훈련 기록까지 지워지며 되돌릴 수 없습니다.</p><footer><button type="button" class="btn danger" data-act="memberPurge" data-id="${d.id}">완전히 삭제</button><span class="grow"></span>${m.archived ? '' : h`<button type="button" class="btn pri" data-act="memberArchive" data-id="${d.id}">보관</button>`}</footer>`, ''); },
   memberArchive: (d) => { V.patch(d.id, {}, { archived: true }); closeDlg(); go(''); toast('보관했습니다. 설정에서 되돌릴 수 있어요.'); },
   memberPurge: (d) => { const n = V.get(d.id).name; M.purgeMember(d.id); closeDlg(); go(''); toast(`${n} 님의 기록을 모두 삭제했습니다.`); },
@@ -189,10 +198,10 @@ const acts = {
 };
 
 let restoreText = '', imp = null;
-const doneDlg = () => openDlg(`${imp.undo.length}명을 넣었습니다`, h`<p>명단에서 이름을 누르면 내용을 확인하고 고칠 수 있어요. 생일은 캘린더에도 표시됩니다.</p><footer><button type="button" class="btn danger" data-act="importUndo">되돌리기</button><span class="grow"></span><button class="btn pri">확인</button></footer>`, 'ok');
+const doneDlg = (n = imp.undo.length) => openDlg(`${imp.count = n}명을 넣었습니다`, h`<p>명단에서 이름을 누르면 내용을 확인하고 고칠 수 있어요. 생일은 캘린더에도 표시됩니다.</p><footer><button type="button" class="btn danger" data-act="importUndo">되돌리기</button><span class="grow"></span><button class="btn pri">확인</button></footer>`, 'ok');
 const findM = (n) => [...M.members(), ...M.archived()].filter((m) => m.name === n.trim());
 const memoTag = (n) => { const l = findM(n); return !n.trim() ? '이름 필요' : l.length > 1 ? `같은 이름 ${l.length}명` : l.length ? '기존 기록에 덧붙임' : '새로 추가'; };
-function memoRead() { const f = $('form', dlg); if (!f || !imp?.people) return; for (const [k, v] of new FormData(f)) { const m = k.match(/^(\d+)\.(\w+)$/); if (m) imp.people[+m[1]][m[2]] = v.trim(); } }
+function memoRead() { const f = $('form', dlg); if (!f || !imp?.people) return; if (f.elements.date) imp.date = f.elements.date.value; for (const [k, v] of new FormData(f)) { const m = k.match(/^(\d+)\.(\w+)$/); if (m) imp.people[+m[1]][m[2]] = v.trim(); } }
 function useReply({ people, missing }) {
   const src = (p, i) => imp.people?.find((x) => x.name && x.name === p.name)?.src ?? imp.people?.[i]?.src ?? '';
   imp = { ...imp, done: true, missing, people: people.map((p, i) => ({ ...p, src: src(p, i) })) }; if (imp.who && people.length === 1) imp.people[0].name = imp.who; drawMemo(); dlg.scrollTop = 0;
@@ -211,7 +220,7 @@ function drawMemo() {
       ${Object.entries(T.TEXT).map(([k, l]) => row(i, k, l, p[k]))}<div class="three">${Object.entries(T.FIXED).map(([k, l]) => row(i, k, l, p[k], true))}</div>
       ${p.src ? h`<details><summary>원래 메모</summary><p class="pre">${p.src}</p></details>` : ''}</section>`)}
     <datalist id="mnames">${M.members().map((m) => h`<option value="${m.name}">`)}</datalist>
-    <p class="mut">원래 메모도 인적사항에 함께 보관합니다. 이미 있는 내용은 지우지 않고 뒤에 덧붙입니다.</p>${foot(h`<button type="button" class="btn soft" data-act="importForm" data-who="${imp.who || ''}">다시 붙여넣기</button>`, `${n}명 넣기`)}`, 'memo2');
+    ${fld('메모한 날짜', 'date', imp.date || today(), 'date')}<p class="mut">원래 메모는 이 날짜로 ‘쌓인 기록’에 그대로 보관합니다. 이미 있는 내용은 지우지 않고 뒤에 덧붙입니다.</p>${foot(h`<button type="button" class="btn soft" data-act="importForm" data-who="${imp.who || ''}">다시 붙여넣기</button>`, `${n}명 넣기`)}`, 'memo2');
   dlg.scrollTop = at;
 }
 const KIND = { new: '새로 추가', fill: '빈칸 채움', same: '이미 있음', dup: '표 안에서 중복' };
@@ -258,21 +267,27 @@ const forms = {
     }
     doneDlg();
   },
+  memo: (d) => {
+    const text = d.text.trim(); if (!text) return '내용을 적어 주세요.'; if (!validDate(d.date)) return '날짜를 골라 주세요.';
+    V.patch(d.id || uid('k'), { c: 'memo', mid: d.mid }, { k: d.k, date: d.date, text }); closeDlg(); toast('메모를 저장했습니다.');
+  },
   memo2: () => {
     memoRead(); const todo = [], seen = new Set();
-    if (!imp.people.length) return '넣을 사람이 없습니다.';
+    if (!imp.people.length) return '넣을 사람이 없습니다.'; if (!validDate(imp.date)) return '메모한 날짜를 골라 주세요.';
     for (const p of imp.people) {
       if (!p.name) return '이름이 빈 사람이 있습니다. 이름을 적어 주세요.';
       if (seen.has(p.name)) return `${p.name} 님이 두 번 있습니다. 이름을 구분하거나 한쪽을 빼 주세요.`; seen.add(p.name);
       const l = findM(p.name); if (l.length > 1) return `이름이 ${p.name}인 사람이 ${l.length}명입니다. 그 사람의 화면에서 메모를 붙여 넣으려면 먼저 이름을 구분해 주세요.`;
-      const { out, err } = T.toPatch(p, l[0], p.src); if (err) return err; todo.push({ p, m: l[0], out });
+      const { out, err } = T.toPatch(p, l[0]); if (err) return err; todo.push({ p, m: l[0], out });
     }
     imp.undo = [];
     for (const { p, m, out } of todo) {
-      if (!m) { const id = uid('m'); V.patch(id, { c: 'member' }, { name: p.name, ...out }); imp.undo.push({ id }); }
+      const mid = m?.id || uid('m');
+      if (!m) { V.patch(mid, { c: 'member' }, { name: p.name, ...out }); imp.undo.push({ id: mid }); }
       else if (Object.keys(out).length) { imp.undo.push({ id: m.id, old: Object.fromEntries(Object.keys(out).map((k) => [k, m[k] ?? ''])) }); V.patch(m.id, {}, out); }
+      if (p.src && !M.memosOf(mid).some((x) => x.text === p.src && x.date === imp.date)) { const id = uid('k'); V.patch(id, { c: 'memo', mid }, { k: 'etc', date: imp.date, text: p.src }); imp.undo.push({ id }); }
     }
-    doneDlg();
+    doneDlg(todo.length);
   },
   event: (d) => {
     if (!validDate(d.date)) return '날짜를 골라 주세요.'; if (d.end && d.end < d.date) return '끝나는 날이 시작하는 날보다 빠릅니다.';
@@ -294,7 +309,6 @@ const forms = {
 const changes = {
   memoName: (el) => { $(`[data-tag="${el.dataset.i}"]`, dlg).textContent = memoTag(el.value); },
   impMap: (el) => { const v = el.value; if (!['extra', 'skip'].includes(v)) imp.map = imp.map.map((m) => m === v ? 'extra' : m); imp.map[+el.dataset.i] = v; drawImport(); },
-  prayMid: (el) => { ui.prayMid = el.value; render(); },
   restore: async (el) => { const f = el.files[0]; el.value = ''; if (!f) return; restoreText = await f.text(); openDlg('백업 불러오기', h`<p>지워진 기록은 되살리고, 더 최근에 고친 기록은 그대로 둡니다.</p>${codeField}${foot('', '불러오기')}`, 'restore'); },
   startFile: async (el) => { const f = el.files[0]; if (!f) return; try { await V.startFromFile(await f.text()); await gate('code', '백업을 가져왔습니다. 백업할 때의 연결 코드를 입력해 주세요.'); } catch (e) { $('.err', root).textContent = errText(e); } },
 };

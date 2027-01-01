@@ -141,15 +141,15 @@ export function verify(people, src) {
 }
 
 // 저장할 값 만들기. 이미 있는 글은 지우지 않고 뒤에 덧붙인다.
-export function toPatch(p, old, raw) {
+export function toPatch(p, old) {
   const out = {}, extra = [];
   const b = p.birth ? readBirth(p.birth) : null; if (p.birth && !b) return { err: `${p.name}: 생일을 3.5 또는 2001.3.5처럼 적어 주세요.` };
   const j = p.joined ? readJoined(p.joined) : ''; if (p.joined && !j) return { err: `${p.name}: 등록일은 2026.3.1처럼 연월일을 모두 적어 주세요.` };
   if (b) { if (!old?.bm && !old?.bd) { if (b.bm) Object.assign(out, { bm: b.bm, bd: b.bd }); } else if (b.bm && (b.bm !== old.bm || b.bd !== old.bd)) extra.push(`생일(메모): ${p.birth}`); if (b.by && !old?.by) out.by = b.by; }
   if (p.phone) { const n = readPhone(p.phone); if (!old?.phone) out.phone = n; else if (old.phone.replace(/\D/g, '') !== n.replace(/\D/g, '')) extra.push(`연락처(메모): ${n}`); }
   if (j) { if (!old?.joined) out.joined = j; else if (old.joined !== j) extra.push(`등록일(메모): ${j}`); }
-  const add = (k, v) => { v = (v || '').trim(); const was = (out[k] ?? old?.[k] ?? '').trim(); if (k !== 'raw') v = v.split('\n').filter((l) => l.trim() && !was.split('\n').includes(l.trim())).join('\n'); if (v && !was.includes(v)) out[k] = was ? `${was}\n${v}` : v; };
+  const add = (k, v) => { v = (v || '').trim(); const was = (out[k] ?? old?.[k] ?? '').trim(); v = v.split('\n').filter((l) => l.trim() && !was.split('\n').includes(l.trim())).join('\n'); if (v && !was.includes(v)) out[k] = was ? `${was}\n${v}` : v; };
   for (const k of Object.keys(TEXT)) add(k, p[k]);
-  extra.forEach((x) => add('trait', x)); add('raw', raw);
+  extra.forEach((x) => add('trait', x));
   return { out };
 }
