@@ -1,4 +1,4 @@
-import { h, raw, today, addDays, sundayOf, iso, md, mdw, sd, uid, validDate } from './util.js';
+import { h, raw, today, addDays, sundayOf, iso, md, mdw, sd, uid, validDate, full, DEMO } from './util.js';
 import * as V from './vault.js';
 import * as M from './model.js';
 import * as W from './views.js';
@@ -38,7 +38,7 @@ async function gate(mode, msg = '') {
     create: () => h`<h1>우리 사랑방 시작하기</h1><p>열 때마다 누를 숫자 4자리를 정해 주세요.</p><form data-form="create">${pin2}${err}<button class="btn pri full">시작하기</button></form><div class="links">${back('돌아가기')}${st === 'none' && !V.cloudOn() ? fileLink : ''}</div>`,
     code: () => h`<h1>연결 코드로 열기</h1><p>쓰던 기기의 설정에서 ‘연결 코드 보기’를 누르면 나옵니다. 이 기기에서 쓸 숫자 4자리도 함께 정해 주세요.</p><form data-form="code">${codeField}${pin2}${err}<button class="btn pri full">연결하기</button></form><div class="links">${st === 'code' ? '' : back('돌아가기')}</div>`,
   }[mode]();
-  root.innerHTML = h`<main class="gate"><div class="card"><img src="icons/icon-192.png" alt="" width="64" height="64">${body}</div></main>`;
+  root.innerHTML = h`<main class="gate"><div class="card">${DEMO ? h`<p class="demo">연습용 사랑방 · 비밀번호 0000</p>` : ''}<img src="icons/icon-192.png" alt="" width="64" height="64">${body}</div></main>`;
   $('input:not(.sr)', root)?.focus();
 }
 const codeDlg = (title, code) => openDlg(title, h`<p>다른 기기를 처음 연결하거나 비밀번호 4자리를 잊었을 때 필요합니다. 종이에 적거나 안전한 곳에 보관하고, 다른 사람에게는 알려 주지 마세요.</p><output class="code">${code}</output><footer><span class="grow"></span><button class="btn pri">확인</button></footer>`, 'ok');
@@ -69,7 +69,7 @@ function page() {
 function render() {
   if (!V.isOpen()) return;
   if (!shell) {
-    root.innerHTML = h`<header class="top"><a class="brand" href="#/"><img src="icons/icon-192.png" alt="" width="30" height="30"><span>우리 사랑방</span></a>
+    root.innerHTML = h`${DEMO ? h`<div class="demo">연습용입니다. 오늘을 ${full(today())}로 가정하며, 나오는 사람은 모두 가상입니다. <button class="link" data-act="demoReset">처음 상태로</button></div>` : ''}<header class="top"><a class="brand" href="#/"><img src="icons/icon-192.png" alt="" width="30" height="30"><span>우리 사랑방</span></a>
       <nav class="tabs" aria-label="화면">${W.TABS.map(([k, l, i]) => h`<a href="#/${k}" data-tab="${k}">${W.icon(i)}<span>${l}</span></a>`)}</nav>
       <div class="tools-r"><a class="sync" href="#/set" id="sync"></a><button class="ib" data-act="lock" aria-label="잠그기">${W.icon('lock')}</button><a class="ib" href="#/set" aria-label="설정">${W.icon('gear')}</a></div></header><main id="view"></main>`;
     shell = true; drawSync();
@@ -119,6 +119,8 @@ const nums = (n, s) => [['', s], ...Array.from({ length: n }, (_, i) => [i + 1, 
 const hid = (o) => Object.entries(o).map(([k, v]) => h`<input type="hidden" name="${k}" value="${v || ''}">`);
 
 const acts = {
+  demoReset: () => DEMO && openDlg('처음 상태로 되돌릴까요?', h`<p>연습용 사랑방에서 바꾼 내용이 모두 사라지고, 가상 인원 10명의 처음 기록으로 돌아갑니다. 실제 사랑방에는 영향이 없습니다.</p><footer><button type="button" class="btn danger" data-act="demoResetOk">되돌리기</button><span class="grow"></span><button class="btn pri">그대로 두기</button></footer>`, ''),
+  demoResetOk: async () => { await V.resetDemo(); shell = false; draft = null; imp = null; dlg.close(); dlg.innerHTML = ''; await start(); },
   close: () => closeDlg(), lock, sync: () => V.resume(),
   week: (d) => { ui.week = addDays(ui.week, +d.d); render(); },
   goWeek: (d, el) => { ui.week = sundayOf(d.d); if (!el.hasAttribute('href')) { render(); $('.col-detail .weeknav')?.scrollIntoView({ block: 'center' }); } },
@@ -451,5 +453,11 @@ setInterval(() => { if (!idleCheck() && V.isOpen() && document.visibilityState =
 document.addEventListener('visibilitychange', () => { if (!V.isOpen()) return; if (document.visibilityState === 'hidden') { V.flush().catch(() => {}); V.resume(); } else if (!idleCheck()) V.resume(); });
 addEventListener('online', () => V.resume()); addEventListener('pagehide', () => { V.flush().catch(() => {}); });
 
+// 연습용 화면은 처음 열 때 가상 기록을 준비한다
+async function start() {
+  if (DEMO && await V.localState() === 'none') try { const r = await fetch('demo.json', { cache: 'no-cache' }); if (r.ok) { const t = await r.text(); await V.startFromFile(t); await V.openWithCode(JSON.parse(t).code, '0000'); await V.lock(); } } catch (e) { console.error(e); }
+  await gate();
+}
+
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-if (!crypto?.subtle) root.textContent = '이 앱은 https 주소에서 열어야 합니다.'; else gate();
+if (!crypto?.subtle) root.textContent = '이 앱은 https 주소에서 열어야 합니다.'; else start();

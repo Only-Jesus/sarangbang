@@ -1,15 +1,18 @@
 // 기록 보관함: 기기 저장(IndexedDB, 암호문) + 동기화(Firebase REST, 암호문)
 import { CONFIG } from './config.js';
 import * as C from './crypto.js';
+import { DEMO } from './util.js';
+
+const STORE = DEMO ? 'sarangbang-demo' : 'sarangbang';
 
 export class VaultError extends Error { constructor(code, wait) { super(code); this.code = code; this.wait = wait; } }
 const fail = (c, wait) => { throw new VaultError(c, wait); };
-export const cloudOn = () => !!(CONFIG.apiKey && CONFIG.databaseURL);
+export const cloudOn = () => !DEMO && !!(CONFIG.apiKey && CONFIG.databaseURL);
 
 // ---------- 기기 저장 ----------
 let dbp;
 const idb = () => dbp ||= new Promise((ok, no) => {
-  const r = indexedDB.open('sarangbang', 1);
+  const r = indexedDB.open(STORE, 1);
   r.onupgradeneeded = () => r.result.createObjectStore('kv');
   r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
 });
@@ -22,7 +25,7 @@ const kv = async (mode, fn) => {
 };
 const load = (key = 'vault') => kv('readonly', (s) => s.get(key));
 const store = (v, key = 'vault') => kv('readwrite', (s) => s.put(v, key));
-const locked = (fn) => navigator.locks ? navigator.locks.request('sarangbang-vault', fn) : fn();
+const locked = (fn) => navigator.locks ? navigator.locks.request(STORE + '-vault', fn) : fn();
 
 // ---------- 상태 ----------
 let S = null;            // { dek, header, pin, recs, cred: { code, sec, prev }, rev, dirty, stamp, edits }
@@ -60,7 +63,7 @@ function merge(recs) {
 
 // ---------- 저장 ----------
 let saveT, syncT;
-const bc = 'BroadcastChannel' in self ? new BroadcastChannel('sarangbang') : null;
+const bc = 'BroadcastChannel' in self ? new BroadcastChannel(STORE) : null;
 if (bc) bc.onmessage = () => { if (S) persist(true).catch(() => {}); };
 
 function schedule() {
@@ -294,6 +297,8 @@ export async function join(pin, code) {
   Object.assign(S, { dek: r.dek, header: r.header, cred: r.cred, rev: r.rev, dirty: true, stamp: null }); S.edits++;
   await setPin(pin); await persist(); emit('data'); await syncNow();
 }
+// 연습용 기록을 처음 상태로. 실제 사랑방에서는 아무것도 하지 않는다.
+export async function resetDemo() { if (!DEMO) return; shut(); await kv('readwrite', (s) => s.clear()); }
 export async function lock() { try { await flush(); } finally { shut(); } }
 
 export async function changePin(old, pin) { await openPin(S.pin, old); await setPin(pin); await persist(); }

@@ -1,6 +1,6 @@
 // 앱 파일만 저장해 오프라인에서도 열리게 한다. 기록은 여기 저장하지 않는다.
-const CACHE = 'sarangbang-v6';
-const FILES = ['./', 'styles.css', 'manifest.webmanifest', 'icons/icon-192.png', ...['app', 'views', 'model', 'vault', 'crypto', 'util', 'importer', 'memo', 'files', 'config'].map((f) => `js/${f}.js`)];
+const CACHE = 'sarangbang-v7';
+const FILES = ['./', 'demo.html', 'demo.json', 'styles.css', 'manifest.webmanifest', 'icons/icon-192.png', ...['app', 'views', 'model', 'vault', 'crypto', 'util', 'importer', 'memo', 'files', 'config'].map((f) => `js/${f}.js`)];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('sarangbang-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

@@ -15,7 +15,9 @@ const p2 = (n) => String(n).padStart(2, '0');
 export const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 export const ymd = (y, m, d) => `${y}-${p2(m)}-${p2(d)}`;
 export const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-export const today = () => iso(new Date());
+// 연습용 화면(demo.html): 저장 공간이 따로이고 서버에 연결하지 않으며, 오늘을 정해진 날짜로 본다
+export const DEMO = /\/demo(\.html)?$/.test(location.pathname);
+export const today = () => DEMO ? '2027-02-28' : iso(new Date());
 export const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
 export const sundayOf = (s) => addDays(s, -parse(s).getDay());
 export const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);

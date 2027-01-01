@@ -35,7 +35,7 @@ export function splitPeople(text, known = []) {
 const CITY = '서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|충청|전북|전남|전라|경북|경남|경상|제주|수원|창원|김해|양산|포항|구미|해운대|금정|장전';
 const RULE = [
   ['home', 5, /본가|고향|자취|기숙사|거주|살고|산다|사는\s?곳|이사|집은|집이/], ['home', 2, new RegExp(`(${CITY})`)],
-  ['job', 5, /대학원|입시|취업|취준|재학|휴학|졸업|전공|직장|회사|이직|알바|학원|레슨|수험|공무원|간호|교사|연구|인턴/], ['job', 2, /학교|대학|근무|출근|일을|학년|시험/],
+  ['job', 5, /대학원|입시|취업|취준|재학|휴학|졸업|전공|직장|회사|이직|알바|학원|레슨|수험|공무원|간호|교사|연구|인턴|개발자|디자이너|기획자|마케터|회사원|직장인|사원|강사|약사|의사|변호사|회계사|요리사|미용사|자영업|사장|프리랜서|군인|경찰|소방|운영/], ['job', 2, /학교|대학|근무|출근|일을|학년|시험/],
   ['attend', 6, /매주|매달|한\s?달|격주|결석|못\s?나|못\s?오|나갈 수|온라인|줌\b|줌으로|예배\s?시간|늦게/], ['attend', 4, /스케줄|스케쥴|일요일|주일|예배|출석|교대/],
   ['faith', 5, /신앙\s?생활|세례|모태|청년부|새신자|기신자|양육|큐티|사역|찬양팀|봉사|교회에?\s?다니|등록|교회로/], ['faith', 2, /교회|신앙|말씀|기도/],
   ['interest', 6, /관심|좋아|취미|배우고\s?싶|배움|교류|하고\s?싶|원함|원해|바람|바라|궁금|사이\s?좋게/],
@@ -140,7 +140,7 @@ export function verify(people, src) {
     if (bad.size) p.check.push(`메모에 없는 표현: ${[...bad].slice(0, 8).join(', ')}`);
   }
   const all = flat(people.map((p) => Object.keys({ ...TEXT, ...FIXED }).map((k) => p[k] || '').join(' ') + p.name + p.check.join(' ')).join(' '));
-  return src.split(/\n|\/+|,/).map((s) => s.trim()).filter((s) => { const w = words(s.replace(PHONE, '')); return w.length && w.filter((x) => all.includes(/^\d/.test(x) ? String(+x) : stem(x))).length < w.length * 0.34; });
+  return src.split(/\n|\/+|,/).map((s) => s.trim()).filter((s) => { const w = words(s.replace(PHONE, '').replace(/^\s*(이름|연락처|전화번호?|휴대폰|핸드폰|생일|생년월일)\s*[:：]?/, '')); return w.length && w.filter((x) => all.includes(/^\d/.test(x) ? String(+x) : stem(x))).length < w.length * 0.34; });
 }
 
 // 저장할 값 만들기. 이미 있는 글은 지우지 않고 뒤에 덧붙인다.
