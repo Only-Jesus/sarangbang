@@ -1,6 +1,7 @@
 // 사랑방 도메인: 기록 종류와 계산
 import * as V from './vault.js';
 import * as K from './keywords.js';
+import * as B from './bible.js';
 import { strip } from './fmt.js';
 import { iso, ymd, parse, today, addDays, sundayOf, validDate, sd, daysBetween } from './util.js';
 
@@ -42,6 +43,13 @@ export function related(n) {
 }
 // 모아 보기의 한 덩어리: 줄마다 적는 칸은 줄로, 나머지는 통째로
 export const pieces = (n, f) => PARTS[f]?.lines ? lines(n?.[f]) : n?.[f]?.trim() ? [n[f].trim()] : [];
+// 성경의 한 장을 다룬 내 글. vs: 그 장에서 다룬 절들, main: 본문 구절 칸에 적은 글인지
+export function notesOn(b, c) {
+  const at = (l) => l.map((r) => B.within(r, b, c)).filter(Boolean);
+  const ns = notes(Object.keys(NOTE)).map((n) => { const m = at(B.refs(n.ref)); return { r: n, main: m.length > 0, vs: [...m, ...at(noteTexts(n).flatMap((t) => B.scan(t)))] }; });
+  const ps = V.all('prep').map((p) => ({ r: p, main: false, vs: at(B.scan(`${p.notice || ''}\n${p.plan || ''}`)) }));
+  return [...ns, ...ps].filter((x) => x.vs.length).sort((x, y) => y.main - x.main || y.r.date.localeCompare(x.r.date));
+}
 export const noteTexts = (n) => [n.body, ...Object.keys(PARTS).map((k) => n[k])].map(strip);
 export const CARE_WEEKS = 2;
 
@@ -157,4 +165,4 @@ export const BACKUP_DAYS = 30;
 export const backup = () => { const r = V.get('x-backup'), at = r?.at || ''; return { at, days: at ? Math.max(0, daysBetween(at, today())) : null, due: members().length > 0 && (!at || daysBetween(at, today()) >= BACKUP_DAYS) && !(r?.later > today()) }; };
 export const setBackup = (p) => V.patch('x-backup', { c: 'set' }, p);
 
-export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', sKind: '', sView: 'list', sTag: '', parts: {}, moreWeeks: false, prepPast: false, prepOpen: null, todoOpen: localStorage.todo !== '0' };
+export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', sKind: '', sView: 'list', sTag: '', parts: {}, moreWeeks: false, prepPast: false, qb: '', qbBack: '', bibPart: 'all', bibMore: 1, bs: { k: '', l: [] }, bgo: 0, boff: '', bf: null, prepOpen: null, todoOpen: localStorage.todo !== '0' };

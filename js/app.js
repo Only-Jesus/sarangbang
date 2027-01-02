@@ -56,12 +56,19 @@ let draft = null, stale = false, lastTop = null, shell = false; const scrolls = 
 const go = (hash, replace) => replace ? location.replace('#/' + hash) : (location.hash = '#/' + hash);
 const isTyping = () => dlg.open || (document.activeElement?.matches?.('textarea,input,select,.rt') && $('#view')?.contains(document.activeElement));
 
+// 성경 화면의 [책 번호(0부터), 장]
+const bibAt = () => { const [a, b, c] = route(); return a === 'bible' && Number.isInteger(+c) && +c > 0 && B.COUNT[b - 1] >= +c ? [b - 1, +c] : null; };
 function page() {
   const [a, b, c] = route();
   if (a === 'm') { const m = V.get(b); return m ? ['', W.home(b, wide.matches)] : go('', true); }
   if (a === 'cal') return ['cal', W.cal()];
   if (a === 'pray') return ['pray', W.pray()];
   if (a === 'sermon') return ['sermon', W.sermon()];
+  if (a === 'bible') {
+    const x = bibAt(); if (!x) { const [p, q] = (localStorage.bible || '').split('/').map(Number); return go(B.COUNT[p - 1] >= q && q > 0 ? `bible/${p}/${q}` : 'bible/1/1', true); }
+    const k = x.join('/'); if (ui.bs.k !== k) ui.bs = { k, l: [] };
+    localStorage.bible = `${x[0] + 1}/${x[1]}`; return ['bible', W.bible(...x)];
+  }
   if (a === 'train') return ['train', W.train()];
   if (a === 'set') return ['set', W.settings(pref)];
   if (a === 'new' && M.NOTE[b]) {
@@ -88,6 +95,7 @@ function render() {
   if (sc && $('.tblwrap')) $('.tblwrap').scrollLeft = sc;
   if (det && $('.col-detail')) $('.col-detail').scrollTop = det;
   if (scrollY !== top) scrollTo(0, top);
+  if (p[0] === 'bible') bibReady();
   if (key) [...view.querySelectorAll('[data-act]')].find((e) => JSON.stringify(e.dataset) === key)?.focus({ preventScroll: true });
   root.querySelectorAll('[data-tab]').forEach((t) => t.dataset.tab === p[0] ? t.setAttribute('aria-current', 'page') : t.removeAttribute('aria-current'));
 }
@@ -100,12 +108,12 @@ function grow(t) {
 }
 let curHash = location.hash;
 addEventListener('hashchange', () => {
-  scrolls[curHash] = scrollY; curHash = location.hash;
+  const from = curHash; scrolls[curHash] = scrollY; curHash = location.hash;
   if (!V.isOpen()) return;
-  const [a] = route(); ui.moreWeeks = false; if (a !== 'new') draft = null;
+  const [a, , , vs] = route(); ui.moreWeeks = false; if (a === 'bible') { ui.bgo = +vs || ui.bgo; if (+vs) ui.qb = ''; } else ui.qbBack = ''; if (a !== 'new') draft = null;
   render();
   const wideSplit = innerWidth >= 1000 && lastTop !== null && ['', 'm'].includes(a) && ['', 'm'].includes(lastTop);
-  if (wideSplit) { const d = $('.col-detail'); if (d) d.scrollTop = 0; } else scrollTo(0, a === 'm' || a === 'n' || a === 'new' ? 0 : scrolls[location.hash] || 0);
+  if (wideSplit) { const d = $('.col-detail'); if (d) d.scrollTop = 0; } else scrollTo(0, a === 'm' || a === 'n' || a === 'new' || (a === 'bible' && from.startsWith('#/bible')) ? 0 : scrolls[location.hash] || 0);
   lastTop = a;
 });
 V.on((t) => {
@@ -117,7 +125,7 @@ V.on((t) => {
 });
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !isTyping()) render(); }, 250));
 function enter() { shell = false; render(); lastTop = route()[0]; touchIdle(); navigator.storage?.persist?.(); }
-async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ui.sTag = ''; kwAi = null; evPics = null; P.clear(); pv.close(); pv.innerHTML = ''; dropPics(); dlg.innerHTML = ''; await gate(); }
+async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ui.sTag = ui.qb = ui.qbBack = ''; ui.bf = null; ui.bs = { k: '', l: [] }; kwAi = null; evPics = null; P.clear(); pv.close(); pv.innerHTML = ''; dropPics(); dlg.innerHTML = ''; await gate(); }
 
 // ---------- 대화상자 ----------
 const openDlg = (title, body, form) => { closeMenu(); dlg.innerHTML = h`<form method="dialog" data-form="${form}" novalidate><header><h2>${title}</h2><button type="button" class="ib" data-act="close" aria-label="닫기">✕</button></header><div class="dbody">${body}</div></form>`; if (!dlg.open) dlg.showModal(); };
@@ -187,6 +195,32 @@ const acts = {
   },
   nextIn: (d, el) => { const f = el.form.elements; f.next.value = d.n ? addDays(validDate(f.date.value) ? f.date.value : today(), +d.n) : ''; },
   careDel: (d) => { V.remove(d.id); closeDlg(); binned('연락 기록을'); },
+  // 성경
+  bibPick: (d) => { const [b, c] = bibAt() || [0, 1]; d.b ? openDlg(B.BOOKS[d.b], W.bibChaps(+d.b, +d.b === b ? c : 0), 'ok') : openDlg('어디를 읽을까요?', W.bibBooks(b), 'ok'); $('.dbody', dlg).scrollTop = 0; },
+  bibGo: (d) => {
+    if (ui.qb.trim() && !B.parse(ui.qb)) { ui.qbBack = ui.qb.trim(); ui.bibTop = scrollY; } else if (dlg.open) ui.qbBack = '';
+    ui.qb = ''; ui.bgo = +d.v || 0; const to = `bible/${+d.b + 1}/${d.c}`; if (dlg.open) { dlg.innerHTML = ''; dlg.close(); }
+    if (location.hash === '#/' + to) { render(); if (!ui.bgo) scrollTo(0, 0); } else go(to);
+  },
+  bibBack: () => { ui.qb = ui.qbBack; ui.qbBack = ''; render(); scrollTo(0, ui.bibTop || 0); },
+  bibPart: (d) => { ui.bibPart = d.v; ui.bibMore = 1; render(); },
+  bibMore: () => { ui.bibMore++; render(); },
+  bibRetry: () => { ui.boff = ''; ui.bf = null; if (ui.qb.trim()) bibSeek(); render(); },
+  bv: (d) => { const l = ui.bs.l, v = +d.v; ui.bs.l = l.includes(v) ? l.filter((x) => x !== v) : [...l, v].sort((a, b) => a - b); render(); },
+  bvClear: () => { ui.bs.l = []; render(); },
+  bvCopy: async () => { try { await navigator.clipboard.writeText(bibSel().text.trim()); toast('말씀을 복사했습니다.'); } catch { toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); } },
+  bvPut: () => {
+    const row = (act, t, s) => h`<button type="button" class="lrow" data-act="bvTo" ${raw(act)}><span class="grow"><strong>${t}</strong><small>${s}</small></span>${W.icon('right')}</button>`, sun = prepSun();
+    const near = (ty, n) => M.notes([ty]).slice(0, n).map((x) => row(`data-id="${x.id}"`, M.noteName(x), [M.kindOf(x), sd(x.date), x.ref].filter(Boolean).join(' · ')));
+    openDlg('어디에 넣을까요?', h`<p class="mut">${bibSel().label}</p>${row('data-t="prep"', `${md(sun)} 사랑방 준비`, '준비 칸 끝에 넣습니다')}${row('data-t="sermon"', '새 설교 정리', '본문 구절도 함께 적습니다')}${row('data-t="medit"', '새 개인 묵상', '묵상 글을 새로 만듭니다')}${M.notes(['sermon', 'medit']).length ? h`<h3>최근 글 끝에 넣기</h3>${near('sermon', 5)}${near('medit', 3)}` : ''}`, 'ok');
+  },
+  bvTo: (d) => {
+    const s = bibSel(), add = (t) => t?.trim() ? `${t.trimEnd()}\n${s.text}` : s.text; ui.bs.l = [];
+    if (d.t === 'prep') { const sun = prepSun(); V.patch(M.prepId(sun), { c: 'prep', date: sun }, { plan: add(M.prep(sun)?.plan) }); closeDlg(); return toast(`${md(sun)} 사랑방 준비에 넣었습니다.`); }
+    if (d.id) { const n = V.get(d.id); if (!n) { closeDlg(); return toast('그 글을 찾지 못했습니다. 삭제된 글일 수 있어요.'); } V.patch(d.id, {}, { body: add(n.body) }); closeDlg(); return toast(`‘${M.noteName(n)}’에 넣었습니다.`); }
+    const id = uid('n'); V.patch(id, { c: 'note', type: d.t, date: d.t === 'sermon' ? sundayOf(today()) : today() }, { ref: s.label, body: s.text }); closeDlg(); go(`n/${id}/edit`);
+  },
+  prepGo: (d) => { ui.week = d.d; ui.prepPast = d.d === sundayOf(today()); ui.prepOpen = true; go(''); },
   prepFold: (d, el) => { ui.prepOpen = el.getAttribute('aria-expanded') !== 'true'; render(); },
   prepWeek: (d) => { ui.prepPast = d.v === '0'; render(); },
   todoFold: () => { ui.todoOpen = !ui.todoOpen; localStorage.todo = ui.todoOpen ? '1' : '0'; render(); },
@@ -300,6 +334,27 @@ async function takePics(files, of, ev) {
     drawPics();
   } catch (x) { if (x.code === 'BADPIC') bad++; else throw x; }
   if (bad) toast(`사진 ${bad}장을 읽지 못했습니다. JPG나 PNG로 바꿔서 넣어 주세요.`);
+}
+// ---------- 성경 ----------
+const prepSun = () => { const s = sundayOf(today()); return s === today() ? s : addDays(s, 7); };
+const bibSel = () => { const [b, c] = bibAt(); return B.picked(b, c, B.rows(B.peek(b)[c - 1]).filter((x) => ui.bs.l.includes(x.a))); };
+const bibDraw = () => { const e = $('#bmain'), x = bibAt(); if (e && x) { e.innerHTML = W.bibMain(...x); e.closest('.bib').classList.toggle('has-sel', !ui.qb.trim() && ui.bs.l.length > 0); if (!ui.qb.trim()) bibReady(); } };
+// 아직 읽지 않은 책이면 읽어 와서 다시 그리고, 찾아온 절이 있으면 그 자리로 옮긴다
+function bibReady() {
+  const x = bibAt(); if (!x || ui.qb.trim()) return; const [b, c] = x, k = x.join('/');
+  if (!B.peek(b)) { if (ui.boff !== k) B.load(b).then(() => { ui.boff = ''; }, () => { ui.boff = k; }).then(() => { if (V.isOpen() && bibAt()?.join('/') === k) bibDraw(); }); return; }
+  if (ui.bgo) { const v = ui.bgo; ui.bgo = 0; setTimeout(() => { const e = [...document.querySelectorAll('.bv')].filter((y) => +y.dataset.v <= v).at(-1); if (e) { e.classList.add('hit'); e.scrollIntoView({ block: 'center' }); } }); }
+}
+let bibT;
+function bibSeek() {
+  clearTimeout(bibT); const q = ui.qb.trim(); ui.bibMore = 1; ui.bibPart = 'all';
+  if (q.length < 2 || B.parse(q) || (ui.bf?.q === q && ui.bf.state === 'ok')) return bibDraw();
+  bibT = setTimeout(async () => {
+    const f = ui.bf = { q, state: 'load', n: 0 }, mine = () => ui.bf === f && V.isOpen();
+    try { f.l = await B.search(q, (n) => { f.n = n; const e = $('#bwait'); if (e && mine()) e.textContent = `성경을 불러오는 중 ${n}/66`; }); f.state = 'ok'; } catch { f.state = 'off'; }
+    if (mine() && ui.qb.trim() === q) bibDraw();
+  }, 250);
+  bibDraw();
 }
 let restoreText = '', imp = null, kwAi = null, kwT;
 // 설교 쓰기 화면의 키워드
@@ -505,6 +560,7 @@ document.addEventListener('input', (e) => {
     if (v.length === 4 && el.form.dataset.form === 'unlock') el.form.requestSubmit();
     return;
   }
+  if (el.dataset.live === 'qb') { ui.qb = el.value; return bibSeek(); }
   if (el.dataset.live) { ui[el.dataset.live] = el.value; $('#list').innerHTML = el.dataset.live === 'q' ? h`${W.prayList()}` : h`${W.sermonList()}`; return; }
   const rt = el.matches('.rt'), val = rt ? R.value(el) : el.value;
   if (el.matches('textarea')) grow(el);

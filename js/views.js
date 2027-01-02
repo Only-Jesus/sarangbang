@@ -4,6 +4,7 @@ import * as M from './model.js';
 import * as K from './keywords.js';
 import * as D from './fmt.js';
 import * as R from './rt.js';
+import * as B from './bible.js';
 const { ui } = M;
 
 const P = {
@@ -11,6 +12,7 @@ const P = {
   cal: '<rect x="4" y="5.500" width="16" height="14.500" rx="3"/><path d="M4 10.500h16M8.500 3.500v4M15.500 3.500v4"/>',
   pray: '<path d="M12 20.500S4 16 4 9.800A4.300 4.300 0 0 1 12 7.500a4.300 4.300 0 0 1 8 2.300c0 6.200-8 10.700-8 10.700z"/>',
   book: '<path d="M12 6.500C10 5 7 4.500 4 5v13.500c3-.5 6 0 8 1.500 2-1.500 5-2 8-1.500V5c-3-.5-6 0-8 1.500zM12 6.500V20"/>',
+  bible: '<path d="M6.500 4H19v16H7a2 2 0 0 1-2-2V5.500A1.500 1.500 0 0 1 6.500 4z"/><path d="M5 18a2 2 0 0 1 2-2h12M12 6.500v6.500M9.700 8.700h4.600"/>',
   train: '<path d="M2.500 9.500 12 5l9.500 4.500L12 14z"/><path d="M6.500 11.700V16c1.500 1.500 3.300 2.200 5.500 2.200s4-.7 5.500-2.200v-4.300"/>',
   gear: '<path d="M4 7.500h9M17 7.500h3M4 16.500h3M11 16.500h9"/><circle cx="15" cy="7.500" r="2"/><circle cx="9" cy="16.500" r="2"/>',
   lock: '<rect x="5.500" y="10.500" width="13" height="9.500" rx="2.500"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/>',
@@ -22,7 +24,7 @@ const P = {
 };
 export const icon = (n) => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`);
 
-export const TABS = [['', '사랑방', 'people'], ['cal', '캘린더', 'cal'], ['pray', '기도', 'pray'], ['sermon', '설교', 'book'], ['train', '훈련', 'train']];
+export const TABS = [['', '사랑방', 'people'], ['cal', '캘린더', 'cal'], ['pray', '기도', 'pray'], ['sermon', '설교', 'book'], ['bible', '성경', 'bible'], ['train', '훈련', 'train']];
 export const SYNC = { local: '이 기기에만 저장', syncing: '동기화 중', synced: '동기화됨', offline: '오프라인 · 기기에 저장', auth: '연결 코드 필요', error: '동기화 오류' };
 
 const empty = (t, sub, btn) => h`<div class="empty"><strong>${t}</strong>${sub && h`<p>${sub}</p>`}${btn}</div>`;
@@ -259,13 +261,49 @@ export function sermonList() {
 }
 export const sermon = () => h`<div class="narrow"><div class="tools"><label class="search">${icon('search')}<input type="search" data-live="qs" value="${ui.qs}" placeholder="제목 · 본문 · 설교자 · 교회 검색" aria-label="설교 검색"></label><a class="btn pri" href="#/new/sermon">${icon('plus')}설교 정리</a></div><div class="seg sview" role="group" aria-label="보는 방법">${[['list', '설교'], ['tags', '키워드'], ['quote', '나눌 생각'], ['ask', '질문'], ['easy', '비유']].map(([k, l]) => h`<button data-act="sView" data-v="${k}" aria-pressed="${String(ui.sView === k)}">${l}</button>`)}</div><div id="list" class="stack">${sermonList()}</div></div>`;
 
+// ---------- 성경 ----------
+const inVs = (vs, x) => vs.some(([a, z]) => x.a <= z && x.z >= a);
+// 겹치거나 이어진 절은 하나로: [1,7] [1,2] → [1,7]
+const joinVs = (vs) => [...vs].sort((x, y) => x[0] - y[0]).reduce((l, [a, z]) => { const p = l.at(-1); if (p && a <= p[1] + 1) p[1] = Math.max(p[1], z); else l.push([a, z]); return l; }, []);
+const bibNote = ({ r, vs }) => { const at = [...new Set(joinVs(vs).map(([a, z]) => z > 200 ? (a > 1 ? `${a}절부터` : '') : z > a ? `${a}-${z}절` : `${a}절`))].filter(Boolean).join(', ');
+  return r.c === 'prep' ? h`<button class="lrow" data-act="prepGo" data-d="${r.date}"><span class="grow"><strong>${md(r.date)} 사랑방 준비</strong><small>${at}</small></span>${icon('right')}</button>`
+    : h`<a class="lrow" href="#/n/${r.id}"><span class="grow"><strong>${M.noteName(r)}</strong><small>${[M.kindOf(r), sd(r.date), at].filter(Boolean).join(' · ')}</small></span>${icon('right')}</a>`; };
+function bibChapter(b, c) {
+  const bk = B.peek(b), prev = c > 1 ? [b, c - 1] : b ? [b - 1, B.COUNT[b - 1]] : null, next = c < B.COUNT[b] ? [b, c + 1] : b < 65 ? [b + 1, 1] : null;
+  const ar = (x, n, l) => x ? h`<a class="ib" href="#/bible/${x[0] + 1}/${x[1]}" aria-label="${l}, ${B.chapter(...x)}">${icon(n)}</a>` : h`<span class="ib"></span>`;
+  const on = M.notesOn(b, c), vs = on.flatMap((x) => x.vs), sel = ui.bs.l;
+  return h`<div class="bibcols"><section class="card bibtext">${ui.qbBack && h`<button class="link" data-act="bibBack">‘${ui.qbBack}’ 찾은 결과로 돌아가기</button>`}
+    <div class="bibnav">${ar(prev, 'left', '이전 장')}<button class="wkbtn" data-act="bibPick" aria-label="${B.chapter(b, c)}, 다른 곳 고르기"><strong>${B.chapter(b, c)}</strong><small>책과 장 고르기${icon('down')}</small></button>${ar(next, 'right', '다음 장')}</div>
+    ${bk ? h`<div class="bvs">${B.rows(bk[c - 1]).map((x) => h`<button class="bv" data-act="bv" data-v="${x.a}" aria-pressed="${String(sel.includes(x.a))}"><span class="bn ${inVs(vs, x) ? 'has' : ''}">${x.z > x.a ? `${x.a}-${x.z}` : x.a}</span><span>${x.t}</span></button>`)}</div>
+      <div class="bibnav foot">${ar(prev, 'left', '이전 장')}<small>성경전서 개역한글판 (대한성서공회)</small>${ar(next, 'right', '다음 장')}</div>`
+    : ui.boff === `${b}/${c}` ? empty('본문을 불러오지 못했습니다', '인터넷에 연결되어 있는지 확인해 주세요. 한 번 연 책은 인터넷 없이도 나옵니다.', h`<button class="btn soft" data-act="bibRetry">다시 불러오기</button>`) : h`<p class="mut bibwait">불러오는 중…</p>`}</section>
+  <aside class="stack"><section class="card"><h2>이 장을 다룬 내 글 ${on.length ? h`<small>${on.length}개</small>` : ''}</h2>${on.length ? h`${on.slice(0, 12).map(bibNote)}<p class="mut">다룬 절은 번호에 색이 있습니다.</p>` : h`<p class="mut">설교나 묵상에 ‘${B.chapter(b, c)}’을 적으면 여기에 모입니다.</p>`}</section></aside></div>
+  ${sel.length ? h`<div class="bbar" role="group" aria-label="고른 절"><strong>${sel.length}절 고름</strong><span class="grow"></span><button class="btn tiny" data-act="bvClear">취소</button><button class="btn tiny" data-act="bvCopy">복사</button><button class="btn pri" data-act="bvPut">넣기</button></div>` : ''}`;
+}
+const mark = (t, ws) => t.split(new RegExp(`(${ws.map(reEsc).join('|')})`)).map((s, i) => i % 2 ? h`<mark>${s}</mark>` : h`${s}`);
+function bibFound() {
+  const q = ui.qb.trim(), r = B.parse(q), f = ui.bf, go = r && r.c <= B.COUNT[r.b] ? h`<button class="card lrow" data-act="bibGo" data-b="${r.b}" data-c="${r.c}" data-v="${r.v || ''}"><span class="grow"><strong>${B.label(r)} 열기</strong></span>${icon('right')}</button>` : '';
+  if (r && !go) return empty(`${B.chapter(r.b, r.c)}이 없습니다`, `${B.BOOKS[r.b]}에는 ${B.chapter(r.b, B.COUNT[r.b]).split(' ')[1]}까지 있습니다.`);
+  if (go || q.length < 2) return go || h`<p class="mut bibwait">두 글자 이상 적어 주세요.</p>`;
+  if (f?.q !== q || f.state === 'load') return h`<p class="mut bibwait" id="bwait">${f?.q === q && f.n ? `성경을 불러오는 중 ${f.n}/66` : '찾는 중…'}</p>`;
+  if (f.state === 'off') return empty('성경을 모두 불러오지 못했습니다', '처음 찾을 때는 인터넷 연결이 필요합니다.', h`<button class="btn soft" data-act="bibRetry">다시 찾기</button>`);
+  const old = f.l.filter((x) => x.b < B.OLD).length, l = f.l.filter((x) => ui.bibPart === 'all' || (x.b < B.OLD) === (ui.bibPart === 'old')), show = l.slice(0, ui.bibMore * 50), ws = q.split(/\s+/);
+  if (!f.l.length) return empty('찾는 말씀이 없습니다', '개역한글의 옛 표현으로 적혀 있을 수 있어요. 낱말을 짧게 줄여 보세요.');
+  return h`<div class="seg" role="group" aria-label="찾을 곳">${[['all', '전체', f.l.length], ['old', '구약', old], ['new', '신약', f.l.length - old]].map(([k, n, c]) => h`<button data-act="bibPart" data-v="${k}" aria-pressed="${String(ui.bibPart === k)}">${n} ${c}</button>`)}</div>
+  <section class="card">${show.map((x) => h`<button class="lrow bfound" data-act="bibGo" data-b="${x.b}" data-c="${x.c}" data-v="${x.a}"><span class="grow"><small>${B.BOOKS[x.b]} ${x.c}:${x.z > x.a ? `${x.a}-${x.z}` : x.a}</small><span>${mark(x.t, ws)}</span></span></button>`)}${!l.length ? h`<p class="mut">여기에는 없습니다.</p>` : ''}</section>${l.length > show.length ? h`<button class="btn soft full" data-act="bibMore">더 보기 (${l.length - show.length}개 남음)</button>` : ''}`;
+}
+export const bibMain = (b, c) => ui.qb.trim() ? h`<div class="stack">${bibFound()}</div>` : bibChapter(b, c);
+export const bible = (b, c) => h`<div class="bib ${ui.bs.l.length && !ui.qb.trim() ? 'has-sel' : ''}"><div class="tools"><label class="search">${icon('search')}<input type="search" data-live="qb" value="${ui.qb}" placeholder="낱말이나 장절 찾기 (예: 위로, 시편 23:1)" aria-label="성경에서 찾기"></label></div><div id="bmain">${bibMain(b, c)}</div></div>`;
+export const bibBooks = (cur) => h`${[['구약', 0, B.OLD], ['신약', B.OLD, 66]].map(([n, a, z]) => h`<h3>${n}</h3><div class="bgrid">${B.BOOKS.slice(a, z).map((x, i) => h`<button type="button" data-act="bibPick" data-b="${a + i}" aria-pressed="${String(a + i === cur)}">${x}</button>`)}</div>`)}`;
+export const bibChaps = (b, cur) => h`<button type="button" class="btn tiny" data-act="bibPick">${icon('left')}책 고르기</button><div class="bgrid num">${Array.from({ length: B.COUNT[b] }, (_, i) => h`<button type="button" data-act="bibGo" data-b="${b}" data-c="${i + 1}" aria-pressed="${String(i + 1 === cur)}">${i + 1}</button>`)}</div>`;
+
 // ---------- 글 ----------
 const home4 = (t) => t === 'sermon' ? 'sermon' : 'pray';
 export function note(n) {
   const T = M.NOTE[n.type], back = M.mentions(n.id);
   const srefs = (n.links || []).filter((l) => l.t === 'sermon' && M.noteTexts(n).some((x) => x?.includes('@' + l.label))).map((l) => V.get(l.id)).filter((x, i, a) => x && a.indexOf(x) === i), rel = n.type === 'sermon' ? M.related(n) : [];
   return h`<div class="narrow"><div class="bar2"><a class="btn soft" href="#/${home4(n.type)}">${icon('left')}목록</a><span class="grow"></span><button class="btn danger" data-act="delNote" data-id="${n.id}">삭제</button><a class="btn pri" href="#/n/${n.id}/edit">수정</a></div>
-  <article class="card read"><small><span class="tag k-${n.type}">${M.kindOf(n)}</span>${full(n.date)}</small><h1>${M.noteName(n)}</h1>${(n.ref || n.who || n.church) && h`<p class="mut">${[n.ref, n.who, n.church].filter(Boolean).join(' · ')}</p>`}${n.type === 'sermon' && n.tags && h`<div class="chips tags">${M.tagsOf(n).map((t) => h`<button data-act="tagGo" data-v="${t}">#${t}</button>`)}</div>`}
+  <article class="card read"><small><span class="tag k-${n.type}">${M.kindOf(n)}</span>${full(n.date)}</small><h1>${M.noteName(n)}</h1>${(n.ref || n.who || n.church) && h`<p class="mut">${[n.ref, n.who, n.church].filter(Boolean).join(' · ')}${B.refs(n.ref).slice(0, 1).map((r) => h` <a class="link inl" href="#/bible/${r.b + 1}/${r.c}${r.v ? `/${r.v}` : ''}">성경에서 읽기</a>`)}</p>`}${n.type === 'sermon' && n.tags && h`<div class="chips tags">${M.tagsOf(n).map((t) => h`<button data-act="tagGo" data-v="${t}">#${t}</button>`)}</div>`}
   <div class="body">${n.body ? deco(n.body, n.links) : h`<span class="mut">내용이 없습니다.</span>`}</div>${picGrid(M.pics(n.id))}${n.type === 'sermon' ? Object.entries(M.PARTS).map(([k, p]) => n[k]?.trim() && h`<h2>${p.name}</h2>${p.lines ? h`<ul class="plines k-${k}">${M.lines(n[k]).map((t) => h`<li>${deco(t, n.links)}</li>`)}</ul>` : h`<div class="body">${deco(n[k], n.links)}</div>`}`) : ''}</article>
   ${srefs.map((s) => h`<details class="card sref"><summary><span><small>불러온 설교 · ${md(s.date)}</small><strong>${M.noteName(s)}</strong></span></summary>${s.ref && h`<p class="mut">${s.ref}</p>`}<div class="body">${s.body ? deco(s.body, s.links) : '정리한 내용이 없습니다.'}</div><a class="link" href="#/n/${s.id}">설교 열기</a></details>`)}
   ${rel.length ? h`<section class="card"><h2>관련 설교</h2>${rel.map((r) => h`<a class="lrow" href="#/n/${r.n.id}"><span class="grow"><strong>${M.noteName(r.n)}</strong><small>${[sd(r.n.date), r.same && '같은 본문', r.both.map((t) => `#${t}`).join(' ')].filter(Boolean).join(' · ')}</small></span>${icon('right')}</a>`)}</section>` : ''}

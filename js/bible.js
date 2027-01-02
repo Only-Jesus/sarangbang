@@ -14,7 +14,9 @@ export function parse(s) {
   const c = +m[1], v = +m[2] || 0, d = +m[4] || c, w = m[5] ? +m[5] : m[3] ? END : v;
   return c && (m[2] === undefined || v) && (m[5] === undefined || w) && (d > c || (d === c && w >= v)) ? { b: NO.get(n), c, v, d, w } : null;
 }
-const load = (b) => { if (!got.has(b)) got.set(b, fetch(`bible/${String(b + 1).padStart(2, '0')}.json`).then((r) => { if (!r.ok) throw r.status; return r.json(); }).catch((e) => { got.delete(b); throw e; })); return got.get(b); };
+const done = new Map();
+export const load = (b) => { if (!got.has(b)) got.set(b, fetch(`bible/${String(b + 1).padStart(2, '0')}.json`).then((r) => { if (!r.ok) throw r.status; return r.json(); }).then((j) => { done.set(b, j); return j; }).catch((e) => { got.delete(b); throw e; })); return got.get(b); };
+export const peek = (b) => done.get(b) || null;      // 이미 읽은 책
 // 구절을 읽는다. 없는 장절이면 null, 본문을 읽지 못하면 오류
 export async function find(r) {
   const bk = await load(r.b), psalm = r.b === 18, name = B[r.b][0], first = bk[r.c - 1], last = bk[r.d - 1];
@@ -30,3 +32,30 @@ export async function find(r) {
 }
 export const label = (r) => `${B[r.b][0]} ${r.c}${!r.v ? (r.b === 18 ? '편' : '장') : `:${r.v}${r.d > r.c ? `-${r.d}:${r.w}` : r.w === END ? '-' : r.w > r.v ? `-${r.w}` : ''}`}`;
 export const text = (x) => x.list.length === 1 ? `${x.list[0][1]} (${x.label}, 개역한글)` : `${x.label} (개역한글)\n${x.list.map(([n, t]) => `${n} ${t}`).join('\n')}\n`;
+
+// ---------- 성경 화면 ----------
+export const BOOKS = B.map(([n]) => n), OLD = 39;
+export const COUNT = [50,40,27,36,34,24,21,4,31,24,22,25,29,36,10,13,10,42,150,31,12,8,66,52,5,48,12,14,3,9,1,4,7,3,3,3,2,14,4,28,16,24,21,28,16,16,13,6,6,4,4,5,3,6,4,3,1,13,5,5,3,5,1,1,1,22];
+export const chapter = (b, c) => `${BOOKS[b]} ${c}${b === 18 ? '편' : '장'}`;
+// 한 장을 줄로: a절부터 z절까지가 한 줄(대개 a === z)
+export function rows(ch) { const l = []; ch.forEach((t, i) => { if (t === 0) l.at(-1).z = i + 1; else l.push({ a: i + 1, z: i + 1, t }); }); return l; }
+const span = (x) => x.z > x.a ? `${x.a}-${x.z}` : `${x.a}`;
+// 고른 줄들의 이름과 글. 이어진 절은 묶는다: 시편 23:1-3, 5
+export function picked(b, c, l) {
+  const g = []; for (const x of l) if (g.length && g.at(-1).z + 1 === x.a) g.at(-1).z = x.z; else g.push({ a: x.a, z: x.z });
+  const label = `${BOOKS[b]} ${c}:${g.map(span).join(', ')}`; return { label, text: text({ label, list: l.map((x) => [span(x), x.t]) }) };
+}
+// 글에 적힌 장절 찾기. loose: 본문 구절 칸처럼 줄인 이름도 알아본다
+const alt = (l) => new RegExp(`(${l.join('|')})\\s*(\\d{1,3})\\s*[장편:]\\s*(?:(\\d{1,3})\\s*절?\\s*(?:[-~–]\\s*(?:(\\d{1,3})\\s*[장편:]\\s*)?(\\d{1,3}))?)?`, 'g');
+const FULL = alt(NAMES.filter((n) => BOOKS.includes(n))), ANY = alt(NAMES);
+export const scan = (t, loose) => [...(t || '').matchAll(loose ? ANY : FULL)].map((m) => { const c = +m[2], v = +m[3] || 0; return { b: NO.get(m[1]), c, v, d: +m[4] || c, w: +m[5] || v }; });
+export const refs = (t) => { const r = t?.trim() && parse(t); return r ? [r] : scan(t, true); };
+// 그 장에서 차지하는 절 [처음, 끝]. 그 장을 다루지 않으면 null
+export const within = (r, b, c) => r.b !== b || c < r.c || c > r.d ? null : [c === r.c ? r.v || 1 : 1, c === r.d && r.v ? r.w : END];
+// 낱말 찾기: 띄어 쓴 낱말이 모두 들어 있거나, 띄어쓰기를 무시했을 때 그대로 들어 있는 절
+export async function search(q, step) {
+  let n = 0; await Promise.all(BOOKS.map((_, b) => load(b).then(() => step?.(++n))));
+  const ws = q.split(/\s+/).filter(Boolean), all = ws.join(''), out = [];
+  for (let b = 0; b < 66; b++) peek(b).forEach((ch, i) => { for (const x of rows(ch)) if (ws.every((w) => x.t.includes(w)) || (ws.length > 1 && x.t.replace(/ /g, '').includes(all))) out.push({ b, c: i + 1, ...x }); });
+  return out;
+}
