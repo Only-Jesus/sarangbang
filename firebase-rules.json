@@ -8,6 +8,15 @@
         ".write": "auth != null && auth.uid === $uid && auth.token.email === 'sarangbang-leader@example.com'",
         ".validate": "newData.hasChildren(['rev', 'header', 'iv', 'ct']) && newData.child('rev').isNumber() && ((!data.exists() && newData.child('rev').val() === 1) || (data.exists() && newData.child('rev').val() === data.child('rev').val() + 1))"
       }
+    },
+    "pics": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid && auth.token.email === 'sarangbang-leader@example.com'",
+        "$id": {
+          ".write": "auth != null && auth.uid === $uid && auth.token.email === 'sarangbang-leader@example.com'",
+          ".validate": "newData.hasChildren(['iv', 'ct']) && newData.child('iv').isString() && newData.child('ct').isString() && newData.child('ct').val().length < 2000000"
+        }
+      }
     }
   }
 }

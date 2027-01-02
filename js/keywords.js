@@ -41,12 +41,12 @@ export function suggest(n, known = [], max = 8) {
 // ---------- Claude 에게 부탁하기 ----------
 const key = (id) => id.replace(/^n-/, '').slice(0, 8);
 const PHONE = /(?:\+?82[-\s]?|0)10[-.\s]?\d{4}[-.\s]?\d{4}/g, LIMIT = 24000;
-// 질문과 든 생각은 개인적인 글이라 보내지 않는다. 사랑방원 이름과 전화번호는 가린다.
+// 나누고 싶은 생각, 질문, 비유는 개인적인 글이라 보내지 않는다. 사랑방원 이름과 전화번호는 가린다.
 export function prompt(list, known, names) {
   const hide = (t) => [...names].sort((a, b) => b.length - a.length).reduce((s, n) => n ? s.split(n).join('○○') : s, t).replace(PHONE, '(전화번호)');
   const used = []; let body = '';
   for (const n of list) {
-    const t = `[${key(n.id)}]\n제목: ${n.title || '(없음)'}\n본문: ${n.ref || '(없음)'}\n${[n.body, n.quote, n.apply].filter(Boolean).map(strip).join('\n')}`.slice(0, 9000);
+    const t = `[${key(n.id)}]\n제목: ${n.title || '(없음)'}\n본문: ${n.ref || '(없음)'}\n${[n.body, n.apply].filter(Boolean).map(strip).join('\n')}`.slice(0, 9000);
     if (used.length && body.length + t.length > LIMIT) break;
     body += (body ? '\n\n' : '') + t; used.push(n);
   }

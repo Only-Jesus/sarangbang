@@ -78,9 +78,9 @@ export const trashed = () => S ? Object.values(S.recs).filter((r) => r.del && !b
 // 함께 지운 기록은 같은 시각을 갖는다
 export function remove(...ids) { lastDel = Math.max(Date.now(), lastDel + 1); for (const id of ids) if (get(id)) write(id, { del: lastDel }); }
 export function restore(...ids) { for (const id of ids) { const r = S.recs[id]; if (r?.del && !bare(r)) write(id, { del: 0 }); } }
-export function wipe(...ids) { for (const id of ids) { const r = S.recs[id]; if (r && !bare(r)) put({ id, c: r.c, del: true, u: Math.max(Date.now(), r.u + 1) }); } }
+export function wipe(...ids) { for (const id of ids) { const r = S.recs[id]; if (r && !bare(r)) { put({ id, c: r.c, del: true, u: Math.max(Date.now(), r.u + 1) }); if (r.c === 'pic') dropPic(id); } } }
 // 기한이 지난 기록의 내용을 지운다. 어느 기기에서 해도 같은 결과가 되도록 u 는 1만 올린다.
-function sweep() { const t = Date.now() - KEEP_DAYS * 864e5; for (const r of trashed()) if (r.del < t) put({ id: r.id, c: r.c, del: true, u: r.u + 1 }); }
+function sweep() { const t = Date.now() - KEEP_DAYS * 864e5; for (const r of trashed()) if (r.del < t) { put({ id: r.id, c: r.c, del: true, u: r.u + 1 }); if (r.c === 'pic') dropPic(r.id); } }
 
 // ---------- 합치기 ----------
 // 같은 기록은 칸마다 나중에 고친 쪽을 남긴다. 어느 쪽에서 합쳐도 결과가 같다.
@@ -191,6 +191,51 @@ async function pullAll() {
   return r ? { ...r, header: JSON.parse(r.header) } : null;
 }
 
+// ---------- 사진 ----------
+// 사진은 기록과 따로 한 장씩 암호화해 둔다. 기기: 'pic:번호' = { iv, ct }, 서버: /pics/<uid>/<번호>
+// 'picq:번호' 는 서버에 아직 하지 못한 일: 'up'(올리기) 또는 'gone'(지우기)
+let picWork = null, picDenied = false;
+const drop = (key) => kv('readwrite', (s) => s.delete(key));
+const keys = async (pre) => (await kv('readonly', (s) => s.getAllKeys())).filter((k) => typeof k === 'string' && k.startsWith(pre)).map((k) => k.slice(pre.length));
+const picUrl = async (id) => `${CONFIG.databaseURL.replace(/\/$/, '')}/pics/${cloud.uid}/${encodeURIComponent(id)}.json?auth=${encodeURIComponent(await token())}`;
+const dropPic = (id) => drop('pic:' + id).then(() => cloudOn() ? store('gone', 'picq:' + id) : drop('picq:' + id)).then(syncPics).catch(() => {});
+export async function savePic(id, bytes) {
+  await store(await C.seal(S.dek, bytes), 'pic:' + id); await store('up', 'picq:' + id); syncPics();
+}
+async function picBox(id) {
+  const box = await load('pic:' + id); if (box) return box;
+  if (!cloud) return null;
+  const r = await req(await picUrl(id)); if (!r?.ct) return null;
+  await store({ iv: r.iv, ct: r.ct }, 'pic:' + id).catch(() => {}); return r;
+}
+export async function loadPic(id) { const s = S, box = s && await picBox(id); return box ? C.unseal(s.dek, box) : null; }
+// 서버에 올리지 못한 사진 수와, 서버가 사진을 받지 않는 상태인지
+export async function picState() {
+  let wait = 0; if (cloudOn()) for (const id of await keys('picq:')) if (S?.recs[id] && await load('picq:' + id) === 'up') wait++;
+  return { wait, denied: picDenied };
+}
+export function syncPics() {
+  if (!S || !cloud) return Promise.resolve();
+  return picWork ||= (async () => {
+    const s = S;
+    try {
+      for (const id of await keys('pic:')) { const r = s.recs[id]; if (r && bare(r)) { await drop('pic:' + id); await store('gone', 'picq:' + id); } }
+      for (const id of await keys('picq:')) {
+        if (S !== s || !cloud) return;
+        const job = await load('picq:' + id); if (job === 'up' && !s.recs[id]) continue;   // 기록이 아직 없거나 다른 사랑방의 사진
+        const box = job === 'up' && await load('pic:' + id);
+        if (box) await req(await picUrl(id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(box) });
+        else if (job === 'gone') await req(await picUrl(id), { method: 'DELETE' });
+        picDenied = false; if (await load('picq:' + id) === job) await drop('picq:' + id);
+      }
+    } catch (e) { if (e.code === 'DENIED') picDenied = true; else if (!(e instanceof VaultError)) console.error(e); }
+  })().finally(() => { picWork = null; if (S) emit('pics'); });
+}
+// 다른 사랑방에 합칠 때: 새 열쇠로 다시 잠그고 새 서버에 올린다
+async function rekeyPics(from, to) {
+  for (const id of await keys('pic:')) try { await store(await C.seal(to, await C.unseal(from, await load('pic:' + id))), 'pic:' + id); await store('up', 'picq:' + id); } catch (e) { console.error(e); }
+}
+
 // ---------- 동기화 ----------
 let running = null, queued = null;
 export function syncNow() {
@@ -235,7 +280,7 @@ async function doSync() {
       await persist();
       if (!s.dirty) break;
     }
-    if (S === s) setStatus('synced');
+    if (S === s) { setStatus('synced'); syncPics(); }
   } catch (e) {
     if (S !== s) return;
     setStatus(e.code === 'OFFLINE' ? 'offline' : e.code === 'RELOGIN' ? 'auth' : 'error');
@@ -349,7 +394,7 @@ async function fetchByCode(code) {
 export async function join(pin, code) {
   await openPin(S.pin, pin);
   const r = await fetchByCode(code);
-  merge(r.data.recs);
+  merge(r.data.recs); await rekeyPics(S.dek, r.dek);
   Object.assign(S, { dek: r.dek, header: r.header, cred: r.cred, rev: r.rev, dirty: true, stamp: null }); S.edits++;
   await setPin(pin); await persist(); emit('data'); await syncNow();
 }
@@ -371,8 +416,10 @@ export async function newCode(pin) {
 
 // ---------- 백업 ----------
 export async function exportFile() {
-  await flush(); const v = await load();
-  return JSON.stringify({ app: 'sarangbang', v: 2, header: v.header, iv: v.iv, ct: v.ct });
+  await flush(); const v = await load(), pics = {}; let missing = 0;
+  for (const r of Object.values(S.recs)) if (r.c === 'pic' && !bare(r)) { let b = null; try { b = await picBox(r.id); } catch { /* 연결되지 않음 */ } if (b) pics[r.id] = { iv: b.iv, ct: b.ct }; else missing++; }
+  exportFile.missing = missing;
+  return JSON.stringify({ app: 'sarangbang', v: 2, header: v.header, iv: v.iv, ct: v.ct, ...(Object.keys(pics).length ? { pics } : {}) });
 }
 function readFile(text) {
   let f; try { f = JSON.parse(text); } catch { fail('BADFILE'); }
@@ -381,6 +428,7 @@ function readFile(text) {
 }
 export async function startFromFile(text) {
   const f = readFile(text); if (await exists()) fail('EXISTS');
+  for (const [id, b] of Object.entries(f.pics || {})) { await store({ iv: b.iv, ct: b.ct }, 'pic:' + id); await store('up', 'picq:' + id); }
   await store({ header: f.header, iv: f.iv, ct: f.ct, rev: 0, dirty: true, stamp: crypto.randomUUID() });
 }
 export async function importFile(text, code) {
@@ -395,5 +443,7 @@ export async function importFile(text, code) {
     if (m !== mine) { put(m); n++; }
     if (m.del) { write(r.id, { del: 0 }); if (m === mine) n++; }
   }
+  const have = new Set(await keys('pic:'));
+  for (const [id, b] of Object.entries(f.pics || {})) if (S.recs[id] && !bare(S.recs[id]) && !have.has(id)) try { await savePic(id, await C.unseal(dek, b)); } catch (e) { console.error(e); }
   emit('data'); return n;
 }

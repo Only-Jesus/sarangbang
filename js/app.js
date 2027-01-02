@@ -8,6 +8,8 @@ import * as F from './files.js';
 import * as K from './keywords.js';
 import * as D from './fmt.js';
 import * as R from './rt.js';
+import * as P from './pics.js';
+import * as B from './bible.js';
 const { ui } = M, $ = (s, r = document) => r.querySelector(s), root = $('#app'), dlg = $('#dlg'), menu = $('#mention');
 
 // ---------- 기기별 환경 ----------
@@ -81,7 +83,7 @@ function render() {
   const view = $('#view'), act = document.activeElement, key = view.contains(act) && act.dataset.act ? JSON.stringify(act.dataset) : null;
   const top = scrollY, sc = $('.tblwrap')?.scrollLeft, det = $('.col-detail')?.scrollTop;
   closeMenu(); view.innerHTML = p[1]; stale = false;
-  view.querySelectorAll('textarea').forEach(grow);
+  view.querySelectorAll('textarea').forEach(grow); P.fill(view); drawWait();
   if (sc && $('.tblwrap')) $('.tblwrap').scrollLeft = sc;
   if (det && $('.col-detail')) $('.col-detail').scrollTop = det;
   if (scrollY !== top) scrollTo(0, top);
@@ -109,11 +111,12 @@ V.on((t) => {
   if (t === 'status') { drawSync(); if (route()[0] === 'set' && V.isOpen() && !isTyping()) render(); }
   if (t === 'saved') { const s = $('#saved'); if (s?.textContent) s.textContent = '저장됨'; }
   if (t === 'savefail') toast('이 기기에 저장하지 못했습니다. 저장 공간을 확인해 주세요.');
+  if (t === 'pics') drawWait();
   if (t === 'data' && V.isOpen()) { if (isTyping()) stale = true; else render(); }
 });
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !isTyping()) render(); }, 250));
 function enter() { shell = false; render(); lastTop = route()[0]; touchIdle(); navigator.storage?.persist?.(); }
-async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ui.sTag = ''; kwAi = null; dropPics(); dlg.innerHTML = ''; await gate(); }
+async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ui.sTag = ''; kwAi = null; evPics = null; P.clear(); pv.close(); pv.innerHTML = ''; dropPics(); dlg.innerHTML = ''; await gate(); }
 
 // ---------- 대화상자 ----------
 const openDlg = (title, body, form) => { closeMenu(); dlg.innerHTML = h`<form method="dialog" data-form="${form}" novalidate><header><h2>${title}</h2><button type="button" class="ib" data-act="close" aria-label="닫기">✕</button></header><div class="dbody">${body}</div></form>`; if (!dlg.open) dlg.showModal(); };
@@ -138,6 +141,12 @@ const acts = {
     openDlg('주일 고르기', h`<div class="sub in"><div class="weeknav"><button type="button" class="ib" data-act="weekPick" data-mon="${move(-1)}" aria-label="이전 달">${W.icon('left')}</button><div><strong>${y}년 ${m}월</strong></div><button type="button" class="ib" data-act="weekPick" data-mon="${move(1)}" aria-label="다음 달">${W.icon('right')}</button></div><button type="button" class="btn tiny" data-act="weekSet" data-d="${cur}">이번 주로</button></div>
       <div class="sundays">${list.map((s) => { const ws = ms.map((x) => M.week(s, x.id)), n = (f) => ws.filter((w) => w?.[f] === 'y').length, any = ws.some((w) => w?.worship || w?.group); return h`<button type="button" data-act="weekSet" data-d="${s}" aria-pressed="${String(s === ui.week)}"><strong>${md(s)}${s === cur ? h` <span class="tag">이번 주</span>` : ''}</strong><small>${any ? `예배 ${n('worship')}명 · 사랑방 ${n('group')}명` : s > cur ? '다가오는 주일' : '출석 기록 없음'}</small></button>`; })}</div>`, 'ok');
   },
+  picOpen: (d) => {
+    const mine = evPics?.add.find((p) => p.id === d.id), src = $(`img[data-pic="${CSS.escape(d.id)}"]`)?.src; if (!src) return toast('사진을 불러오지 못했습니다. 인터넷에 연결되어 있는지 확인해 주세요.');
+    pv.innerHTML = h`<img src="${src}" alt="사진"><footer><button type="button" class="btn danger" data-act="picDel" data-id="${d.id}">${mine ? '빼기' : '삭제'}</button><span class="grow"></span><button type="button" class="btn pri" data-act="picClose">닫기</button></footer>`; pv.showModal();
+  },
+  picClose: () => pv.close(),
+  picDel: (d) => { pv.close(); if (evPics?.add.some((p) => p.id === d.id)) evPics.add = evPics.add.filter((p) => p.id !== d.id); else { V.remove(d.id); binned('사진을'); } if ($('#pics')) drawPics(); else render(); },
   sView: (d) => { ui.sView = d.v; render(); }, sKind: (d) => { ui.sKind = d.v; render(); },
   copyLine: async (d) => {
     const n = V.get(d.id), t = M.pieces(n, d.f)[+d.i]; if (!t) return;
@@ -148,9 +157,9 @@ const acts = {
   kwAdd: (d) => addTags([d.v]), kwDel: (d) => setTags(curTags().filter((t) => t !== d.v)),
   kwAi: (d) => {
     const all = M.notes(['sermon']), list = d.id ? [V.get(d.id)].filter(Boolean) : all.filter((n) => !M.tagsOf(n).length);
-    const ok = list.filter((n) => [n.title, n.body, n.quote, n.apply].some((x) => x?.trim())); if (!ok.length) return toast('먼저 말씀 정리를 적어 주세요.');
+    const ok = list.filter((n) => [n.title, n.body, n.apply].some((x) => x?.trim())); if (!ok.length) return toast('먼저 말씀 정리를 적어 주세요.');
     const p = K.prompt(ok, M.tagCount().map(([t]) => t), [...M.members(), ...M.archived()].map((m) => m.name)); kwAi = { text: p.text, one: d.id || '' };
-    openDlg('Claude로 키워드 뽑기', h`<div class="ask"><p>1. <strong>부탁할 글 복사</strong>를 누르고 <a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Claude</a>에 붙여 넣으세요. 설교 ${p.used.length}개${p.used.length < ok.length ? ` (남은 ${ok.length - p.used.length}개는 다음에)` : ''}가 들어 있습니다.</p><button type="button" class="btn tiny" data-act="kwCopy">부탁할 글 복사</button><p>2. 받은 답 전체를 아래에 붙여 넣으세요.</p><textarea name="reply" rows="5" placeholder="Claude의 답" aria-label="Claude의 답"></textarea></div><p class="mut">제목, 본문 구절, 말씀 정리, 인용 문구, 적용이 전달됩니다. 질문, 든 생각, 비유는 보내지 않고 사랑방원 이름과 휴대폰 번호는 가립니다.</p>${foot('', '다음')}`, 'kwReply');
+    openDlg('Claude로 키워드 뽑기', h`<div class="ask"><p>1. <strong>부탁할 글 복사</strong>를 누르고 <a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Claude</a>에 붙여 넣으세요. 설교 ${p.used.length}개${p.used.length < ok.length ? ` (남은 ${ok.length - p.used.length}개는 다음에)` : ''}가 들어 있습니다.</p><button type="button" class="btn tiny" data-act="kwCopy">부탁할 글 복사</button><p>2. 받은 답 전체를 아래에 붙여 넣으세요.</p><textarea name="reply" rows="5" placeholder="Claude의 답" aria-label="Claude의 답"></textarea></div><p class="mut">제목, 본문 구절, 말씀 정리, 적용이 전달됩니다. 나누고 싶은 생각, 질문, 비유는 보내지 않고 사랑방원 이름과 휴대폰 번호는 가립니다.</p>${foot('', '다음')}`, 'kwReply');
   },
   kwCopy: async () => { try { await navigator.clipboard.writeText(kwAi.text); toast('복사했습니다. Claude에 붙여 넣어 주세요.'); } catch { toast('복사하지 못했습니다. 브라우저의 복사 권한을 확인해 주세요.'); } },
   weekSet: (d) => { ui.week = d.d; closeDlg(); },
@@ -213,14 +222,15 @@ const acts = {
   memberPurge: (d) => { const n = V.get(d.id).name; M.purgeMember(d.id); closeDlg(); go(''); binned(`${n} 님의 기록을`); },
   unarchive: (d) => { V.patch(d.id, {}, { archived: false }); render(); },
   eventForm: (d) => {
+    evPics = { id: d.id || uid('e'), add: [] };
     const e = (d.id && V.get(d.id)) || { type: d.type || 'church', mid: d.mid, date: d.date || (ui.day >= today() ? ui.day : today()) };
     const ms = [...M.members(), ...M.archived().filter((m) => m.id === e.mid)];
-    openDlg(d.id ? '일정 수정' : '일정 추가', h`${hid({ id: d.id })}<div class="two">${sel('종류', 'type', Object.entries(M.EVENT), e.type)}${sel('사람', 'mid', [['', '전체 / 없음'], ...ms.map((m) => [m.id, m.name])], e.mid)}</div>
+    openDlg(d.id ? '일정 수정' : '일정 추가', h`${hid({ id: evPics.id })}<div class="two">${sel('종류', 'type', Object.entries(M.EVENT), e.type)}${sel('사람', 'mid', [['', '전체 / 없음'], ...ms.map((m) => [m.id, m.name])], e.mid)}</div>
       ${fld('제목 (비우면 자동)', 'title', e.title, 'text', 'autocomplete="off"')}<div class="two">${fld('날짜', 'date', e.date, 'date', 'required')}${fld('시간', 'time', e.time, 'time')}</div>${fld('끝나는 날 (여러 날일 때)', 'end', e.end, 'date')}
-      ${txt('메모 · 나눈 이야기', 'memo', e.memo)}<label class="ck"><input type="checkbox" name="yearly" ${e.yearly ? raw('checked') : ''}>매년 반복</label><label class="ck"><input type="checkbox" name="done" ${e.done ? raw('checked') : ''}>완료함</label>
-      ${foot(d.id && h`<button type="button" class="btn danger" data-act="eventDel" data-id="${d.id}">삭제</button>`)}`, 'event');
+      ${txt('메모 · 나눈 이야기', 'memo', e.memo)}${W.picBox(evPics.id)}<label class="ck"><input type="checkbox" name="yearly" ${e.yearly ? raw('checked') : ''}>매년 반복</label><label class="ck"><input type="checkbox" name="done" ${e.done ? raw('checked') : ''}>완료함</label>
+      ${foot(d.id && h`<button type="button" class="btn danger" data-act="eventDel" data-id="${d.id}">삭제</button>`)}`, 'event'); P.fill(dlg); drawWait();
   },
-  eventDel: (d) => { V.remove(d.id); closeDlg(); binned('일정을'); },
+  eventDel: (d) => { V.remove(...M.withPics(d.id)); closeDlg(); binned('일정을'); },
   trainForm: (d) => {
     const t = (d.id && V.get(d.id)) || {}, ts = M.trainings(), i = ts.findIndex((x) => x.id === d.id);
     openDlg(d.id ? '훈련 수정' : '훈련 추가', h`${hid({ id: d.id })}${fld('훈련 이름', 'name', t.name, 'text', 'required autocomplete="off"')}<div class="two">${fld('전체 주차 (선택)', 'steps', t.steps, 'number', 'min="1" max="200"')}${sel('순서', 'pos', Array.from({ length: ts.length + (d.id ? 0 : 1) }, (_, k) => [k, `${k + 1}번째`]), d.id ? i : ts.length)}</div>${foot(d.id && h`<button type="button" class="btn danger" data-act="trainDelAsk" data-id="${d.id}">삭제</button>`)}`, 'train');
@@ -236,16 +246,17 @@ const acts = {
   atBtn: () => { const t = $('.rt[data-f=body]'), at = (document.activeElement === t ? R.sel(t)?.e : null) ?? (ft === t && fsel ? fsel.e : R.plain(t).length); t.focus({ preventScroll: true }); R.setSel(t, at); const b = R.before(t); R.insert(t, (b && !/\s$/.test(b) ? ' ' : '') + '@'); },
   doneNote: (d) => V.get(d.id) ? go('n/' + d.id, true) : go(d.type === 'sermon' ? 'sermon' : 'pray', true),
   delNote: (d) => openDlg('이 글을 삭제할까요?', h`<p>${M.noteName(V.get(d.id))}</p><p>휴지통에서 30일 동안 되돌릴 수 있습니다.</p><footer><span class="grow"></span><button type="button" class="btn danger" data-act="delNoteYes" data-id="${d.id}">삭제</button></footer>`, ''),
-  delNoteYes: (d) => { const t = V.get(d.id).type; V.remove(d.id); closeDlg(); go(t === 'sermon' ? 'sermon' : 'pray', true); binned('글을'); },
+  delNoteYes: (d) => { const t = V.get(d.id).type; V.remove(...M.withPics(d.id)); closeDlg(); go(t === 'sermon' ? 'sermon' : 'pray', true); binned('글을'); },
   pref: (d) => { pref[d.k] = d.k === 'lockMin' ? +d.v : d.v; localStorage[d.k] = d.v; applyTheme(); touchIdle(); render(); },
   pinForm: () => openDlg('비밀번호 변경', h`<p>이 기기에서 쓰는 숫자 4자리만 바뀝니다.</p>${pin('old', '지금 비밀번호')}${pin2}${foot('', '변경')}`, 'pin'),
   codeShow: () => openDlg('연결 코드 보기', h`${pin('pin', '비밀번호')}${foot('', '보기')}`, 'codeShow'),
   codeNew: () => openDlg('연결 코드 새로 만들기', h`<p>예전 코드는 쓸 수 없게 됩니다. 이미 연결된 다른 기기에서는 새 코드를 한 번 넣어야 할 수 있어요.</p>${pin('pin', '비밀번호')}${foot('', '새로 만들기')}`, 'codeNew'),
   joinForm: () => openDlg('다른 기기의 사랑방과 연결', h`<p>이 기기의 기록은 지워지지 않고 함께 합쳐집니다.</p>${codeField}${pin('pin', '이 기기의 비밀번호')}${foot('', '연결하기')}`, 'join'),
-  backup: async () => { const u = URL.createObjectURL(new Blob([await V.exportFile()], { type: 'application/json' })), a = Object.assign(document.createElement('a'), { href: u, download: `사랑방-백업-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); M.setBackup({ at: today(), later: '' }); render(); toast('백업 파일을 만들었습니다. 내려받은 파일을 안전한 곳에 두세요.'); },
+  backup: async () => { const u = URL.createObjectURL(new Blob([await V.exportFile()], { type: 'application/json' })), a = Object.assign(document.createElement('a'), { href: u, download: `사랑방-백업-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); M.setBackup({ at: today(), later: '' }); render(); toast(V.exportFile.missing ? `백업 파일을 만들었습니다. 사진 ${V.exportFile.missing}장은 이 기기에 없어 넣지 못했습니다.` : '백업 파일을 만들었습니다. 내려받은 파일을 안전한 곳에 두세요.'); },
   backupLater: () => { M.setBackup({ later: addDays(today(), 7) }); render(); },
   binBack: (d) => {
     const t = M.trash().find((x) => x.at === +d.at); if (!t) return render();
+    if (M.orphan(t) && t.r.c === 'pic') return toast(V.peek(t.r.of)?.del && V.trashed().some((x) => x.id === t.r.of) ? '먼저 사진이 있던 글이나 일정을 되돌려 주세요.' : '사진이 있던 기록이 이미 지워져 되돌릴 수 없습니다.');
     if (M.orphan(t)) { const m = V.peek(t.r.mid); return toast(m?.name ? `먼저 ${m.name} 님을 되돌려 주세요.` : '이 기록의 사람이 이미 지워져 되돌릴 수 없습니다.'); }
     V.restore(...t.ids); render(); toast('되돌렸습니다.');
   },
@@ -257,6 +268,36 @@ const acts = {
 };
 const binned = (what) => toast(`${what} 휴지통으로 옮겼습니다. 설정에서 30일 안에 되돌릴 수 있어요.`);
 
+// ---------- 사진 ----------
+let evPics = null; // 일정 창에서 고른, 아직 저장하지 않은 사진
+const pv = Object.assign(document.createElement('dialog'), { id: 'pv' }); document.body.append(pv);
+pv.addEventListener('click', (e) => { if (e.target === pv) pv.close(); });
+const picHome = () => $('#pics', dlg.open ? dlg : document);
+function drawPics() {
+  const e = picHome(); if (!e) return; const l = [...M.pics(e.dataset.of), ...(dlg.open ? evPics?.add || [] : [])], box = e.closest('.picbox');
+  e.innerHTML = W.picGrid(l); $('h3 small', box).textContent = l.length ? `${l.length}장` : ''; P.fill(e); drawWait();
+}
+async function drawWait() {
+  const e = $('#picwait'); if (!e || !V.cloudOn()) return; const s = await V.picState();
+  if (e.isConnected) e.textContent = !s.wait ? '' : s.denied ? `서버가 아직 사진을 받지 않아 ${s.wait}장이 이 기기에만 있습니다.` : `${s.wait}장을 올리는 중이거나 연결을 기다리고 있습니다.`;
+}
+let picBusy = Promise.resolve();
+function addPics(files) {
+  const of = picHome()?.dataset.of, ev = dlg.open ? evPics : null; if (!of) return Promise.resolve();
+  const p = picBusy.then(() => takePics(files, of, ev)); picBusy = p.catch(() => {}); return p;
+}
+async function takePics(files, of, ev) {
+  const l = files.filter((f) => f.type.startsWith('image/')); if (!l.length) return toast('사진 파일만 넣을 수 있습니다.');
+  const take = l.slice(0, Math.max(0, P.MAX - M.pics(of).length - (ev ? ev.add.length : 0))); let bad = 0;
+  if (take.length < l.length) toast(`사진은 ${P.MAX}장까지 넣을 수 있습니다.`);
+  for (const f of take) try {
+    const x = await P.shrink(f), p = { id: uid('i'), at: Date.now(), w: x.w, h: x.h };
+    if (!V.isOpen() || (ev ? evPics !== ev : !V.get(of) && draft?.id !== of)) return;   // 잠갔거나 창을 닫음
+    if (ev) { ev.add.push({ ...p, blob: x.blob }); P.hold(p.id, x.blob); } else { await P.put(p.id, x.blob); save({ dataset: { scope: `note|${of}` } }, {}); V.patch(p.id, { c: 'pic' }, { of, at: p.at, w: p.w, h: p.h }); }
+    drawPics();
+  } catch (x) { if (x.code === 'BADPIC') bad++; else throw x; }
+  if (bad) toast(`사진 ${bad}장을 읽지 못했습니다. JPG나 PNG로 바꿔서 넣어 주세요.`);
+}
 let restoreText = '', imp = null, kwAi = null, kwT;
 // 설교 쓰기 화면의 키워드
 const kwNote = () => { const id = $('#kw')?.dataset.id; return id && (V.get(id) || (draft?.id === id ? draft : null)); };
@@ -402,9 +443,12 @@ const forms = {
     }
     doneDlg(todo.length);
   },
-  event: (d) => {
+  event: async (d) => {
     if (!validDate(d.date)) return '날짜를 골라 주세요.'; if (d.end && d.end < d.date) return '끝나는 날이 시작하는 날보다 빠릅니다.';
-    V.patch(d.id || uid('e'), { c: 'event' }, { type: d.type, mid: d.mid, title: d.title.trim(), date: d.date, time: d.time, end: d.end, memo: d.memo.trim(), yearly: !!d.yearly, done: !!d.done });
+    await picBusy;   // 고른 사진을 아직 줄이는 중이면 기다린다
+    for (const p of evPics?.add || []) await P.put(p.id, p.blob);
+    (evPics?.add || []).forEach((p) => V.patch(p.id, { c: 'pic' }, { of: d.id, mid: d.mid, at: p.at, w: p.w, h: p.h })); evPics = null;
+    V.patch(d.id, { c: 'event' }, { type: d.type, mid: d.mid, title: d.title.trim(), date: d.date, time: d.time, end: d.end, memo: d.memo.trim(), yearly: !!d.yearly, done: !!d.done });
     if (route()[0] === 'cal') { ui.day = d.date; ui.month = d.date.slice(0, 7); } closeDlg();
   },
   train: (d) => {
@@ -420,6 +464,7 @@ const forms = {
   restore: async (d) => { const n = await V.importFile(restoreText, d.code); restoreText = ''; closeDlg(); toast(n ? `기록 ${n}개를 불러왔습니다.` : '새로 불러올 기록이 없습니다.'); },
 };
 const changes = {
+  picAdd: (el) => { const l = [...el.files]; el.value = ''; return addPics(l); },
   memoName: (el) => { $(`[data-tag="${el.dataset.i}"]`, dlg).textContent = memoTag(el.value); },
   importFile: (el) => { const l = [...el.files]; el.value = ''; return takeFiles(l, el.form.elements.who.value); },
   impMap: (el) => { const v = el.value; if (!['extra', 'skip'].includes(v)) imp.map = imp.map.map((m) => m === v ? 'extra' : m); imp.map[+el.dataset.i] = v; drawImport(); },
@@ -438,7 +483,7 @@ document.addEventListener('toggle', (e) => { const p = e.target.dataset?.part; i
 // 창에 파일을 끌어다 놓거나, 캡처한 사진을 붙여넣기
 const inImport = () => $('form[data-form=import1]', dlg);
 addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
-addEventListener('drop', (e) => { if (!e.dataTransfer?.files.length) return; e.preventDefault(); const f = inImport(); if (f) takeFiles(e.dataTransfer.files, f.elements.who.value); });
+addEventListener('drop', (e) => { if (!e.dataTransfer?.files.length) return; e.preventDefault(); const f = inImport(); if (f) takeFiles(e.dataTransfer.files, f.elements.who.value); else if (picHome()) addPics([...e.dataTransfer.files]).catch((x) => toast(errText(x))); });
 dlg.addEventListener('paste', (e) => { const f = inImport(), d = e.clipboardData; if (f && d.files.length && !d.getData('text/plain')) { e.preventDefault(); takeFiles(d.files, f.elements.who.value); } });
 document.addEventListener('submit', async (e) => {
   const f = e.target; e.preventDefault();
@@ -515,12 +560,13 @@ for (const n of ['copy', 'cut']) document.addEventListener(n, (e) => {
 });
 document.addEventListener('paste', (e) => {
   const t = rtOf(e.target?.nodeType === 3 ? e.target.parentElement : e.target); if (!t) return;
-  const m = e.clipboardData.getData(MARK), p = e.clipboardData.getData('text/plain'); e.preventDefault();
+  const m = e.clipboardData.getData(MARK), p = e.clipboardData.getData('text/plain'), f = [...e.clipboardData.files]; e.preventDefault();
+  if (!m && !p && f.length) return void addPics(f).catch((x) => toast(errText(x)));
   if (m || p) R.insert(t, m || p, !!m);
 });
 
 // ---------- @ 불러오기 ----------
-let mt = null, mItems = [], mi = 0;
+let mt = null, mItems = [], mi = 0, verse = {};
 function closeMenu() { menu.hidden = true; mt = null; }
 const recOf = (el) => { const [k, a, b] = el.dataset.scope.split('|'); return k === 'week' ? M.week(a, b) : V.get(a); };
 function mention(t) {
@@ -531,7 +577,12 @@ function mention(t) {
   const P = M.members().filter((m) => !q || m.name.toLowerCase().includes(q)).slice(0, q ? 8 : 4).map((m) => ({ t: 'member', id: m.id, label: m.name, sub: '사랑방원' }));
   // 구절로 찾으면 구절 그대로도 넣을 수 있다
   const sq = q.replace(/\s+/g, ''), refs = sq ? M.notes(['sermon']).filter((n) => n.id !== self && n.ref?.trim() && n.ref.replace(/\s+/g, '').toLowerCase().includes(sq)).slice(0, 5).map((n) => ({ t: 'sermon', id: n.id, label: n.ref.trim().replace(/[\n@]/g, ' '), sub: `구절 · ${M.noteName(n)} · ${sd(n.date)}`, date: n.date })) : [];
-  mItems = [...refs, ...S, ...P];
+  const vr = B.parse(q); let V1 = [];
+  if (vr) {
+    const key = JSON.stringify(vr), hit = verse.key === key ? verse : null; if (!hit) { verse = { key }; B.find(vr).then((x) => ({ x }), () => ({ off: true })).then((r) => { if (verse.key !== key) return; Object.assign(verse, r, { ok: true }); if (t.isConnected && document.activeElement === t) mention(t); }); }
+    V1 = !hit?.ok ? [{ t: 'wait', label: B.label(vr), sub: '말씀을 찾는 중…' }] : hit.off ? [{ t: 'verse', label: B.label(vr), sub: '본문을 불러오지 못했습니다. 장절만 넣습니다.', text: B.label(vr) }] : hit.x ? [{ t: 'verse', label: hit.x.label, sub: hit.x.list.map((v) => v[1]).join(' '), text: B.text(hit.x) }] : [];
+  }
+  mItems = [...V1, ...refs, ...S, ...P];
   if (!mItems.length && q) return closeMenu();
   mt = t; mi = 0; menu.dataset.len = x[1].length + 1; drawMenu(); place(t);
 }
@@ -556,6 +607,13 @@ function place(t) {
 }
 function pick(i) {
   const it = mItems[i], t = mt; if (!it || !t) return;
+  if (it.t === 'wait') return;
+  if (it.t === 'verse') {
+    const n = +menu.dataset.len;
+    if (t.matches('.rt')) { const end = R.sel(t).e; R.setSel(t, end - n, end); R.insert(t, it.text + (it.text.endsWith('\n') ? '' : ' ')); const y = R.caretRect(t).bottom - ((visualViewport?.height || innerHeight) - 110); if (y > 0) scrollBy(0, y); }
+    else { const end = t.selectionStart; t.setRangeText(it.text + (it.text.endsWith('\n') ? '' : ' '), end - n, end, 'end'); t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); }
+    return closeMenu();
+  }
   const links = [...(recOf(t)?.links || [])]; let label = it.label;
   const clash = links.find((l) => l.label === label && l.id !== it.id); if (clash) label += it.date ? ` (${sd(it.date)})` : ' ';
   if (!links.some((l) => l.id === it.id && l.label === label)) links.push({ t: it.t, id: it.id, label });

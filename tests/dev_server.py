@@ -9,7 +9,8 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL = '--local' in sys.argv
-users, tokens, vaults, lock = {}, {}, {}, threading.Lock()
+NOPICS = '--nopics' in sys.argv   # 사진 규칙을 넣기 전의 서버 흉내
+users, tokens, vaults, pics, lock = {}, {}, {}, {}, threading.Lock()
 CONFIG = "export const CONFIG={apiKey:'test',databaseURL:location.origin+'/db',account:'sarangbang-leader@example.com',authBase:location.origin+'/id',tokenBase:location.origin+'/tok'};"
 
 class H(SimpleHTTPRequestHandler):
@@ -27,7 +28,17 @@ class H(SimpleHTTPRequestHandler):
     def vault(self):
         u = urlparse(self.path); email = tokens.get(parse_qs(u.query).get('auth', [''])[0]); parts = u.path[len('/db/vaults/'):].removesuffix('.json').split('/')
         return (parts, bool(email) and users[email]['uid'] == parts[0])
+    def pic(self, method):
+        u = urlparse(self.path); email = tokens.get(parse_qs(u.query).get('auth', [''])[0]); uid, pid = (u.path[len('/db/pics/'):].removesuffix('.json').split('/') + [''])[:2]
+        n = json.loads(self.body()) if method == 'PUT' else None
+        if NOPICS or not email or users[email]['uid'] != uid or (n and not (isinstance(n.get('iv'), str) and isinstance(n.get('ct'), str) and len(n['ct']) < 2000000)): return self.out(401, {'error': 'Permission denied'})
+        if method == 'PUT': pics[uid + pid] = n
+        if method == 'DELETE': pics.pop(uid + pid, None)
+        self.out(200, pics.get(uid + pid))
+    def do_DELETE(self): self.pic('DELETE')
     def do_GET(self):
+        if self.path.startswith('/db/pics/'): return self.pic('GET')
+        if self.path == '/__pics': return self.out(200, len(pics))
         if self.path.startswith('/js/config.js'): return self.out(200, "export const CONFIG={apiKey:'',databaseURL:'',account:'sarangbang-leader@example.com'};" if LOCAL else CONFIG, 'text/javascript')
         if self.path.startswith('/db/'):
             parts, ok = self.vault()
@@ -35,6 +46,7 @@ class H(SimpleHTTPRequestHandler):
             v = vaults.get(parts[0]); return self.out(200, v.get(parts[1]) if v and len(parts) > 1 else v)
         super().do_GET()
     def do_PUT(self):
+        if self.path.startswith('/db/pics/'): return self.pic('PUT')
         parts, ok = self.vault(); n = json.loads(self.body())
         with lock:
             old = vaults.get(parts[0])

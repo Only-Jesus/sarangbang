@@ -15,11 +15,11 @@ export const NOTE = {
 };
 // 설교에만 있는 칸. open: 처음부터 보이는 칸, lines: 한 줄에 하나씩 적는 칸(모아 보기가 된다)
 export const PARTS = {
-  quote: { name: '인용할 문구', ph: '기억하고 싶은 문구를 한 줄에 하나씩', lines: true },
+  quote: { name: '사랑방과 나누고 싶은 생각', ph: '사랑방원들과 나누고 싶은 생각을 한 줄에 하나씩', open: true, lines: true },
   ask: { name: '질문', ph: '들으면서 생긴 질문을 한 줄에 하나씩', open: true, lines: true },
   easy: { name: '쉬운 비유', ph: '사랑방원에게 쉽게 설명할 비유나 예화' },
   apply: { name: '적용과 결단', ph: '이번 주 삶에 적용할 것' },
-  think: { name: '든 생각', ph: '설교를 들으면서 든 생각', open: true },
+  think: { name: '든 생각', ph: '설교를 들으면서 든 생각', open: true, old: true }, // 없앤 칸. 전에 적은 글이 있을 때만 보인다
 };
 const KINDS = ['주일 설교', '수요 예배', '금요 집회', '새벽 기도', '수련회'];
 // 전에 적은 이름을 최근에 쓴 순서로
@@ -124,21 +124,25 @@ export function agenda(from, to) {
 }
 
 export function purgeMember(mid) {
-  V.remove(mid, ...['week', 'prog', 'event', 'memo', 'care'].flatMap((c) => V.all(c)).filter((r) => r.mid === mid).map((r) => r.id));
+  V.remove(mid, ...withPics(...['week', 'prog', 'event', 'memo', 'care'].flatMap((c) => V.all(c)).filter((r) => r.mid === mid).map((r) => r.id)));
 }
+
+// 사진: 설교, 글, 일정에 붙는다. of: 붙은 기록
+export const pics = (of) => V.all('pic').filter((p) => p.of === of).sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+export const withPics = (...ids) => ids.flatMap((id) => [id, ...pics(id).map((p) => p.id)]);
 
 // 휴지통: 함께 지운 기록은 한 줄로 묶는다
 export function trash() {
   const g = new Map();
   for (const r of V.trashed()) g.set(r.del, [...(g.get(r.del) || []), r]);
   return [...g].sort((a, b) => b[0] - a[0]).map(([at, l]) => {
-    const r = l.find((x) => x.c === 'member') || l.find((x) => x.c === 'training') || l[0], who = V.peek(r.mid)?.name || '';
-    const [kind, name] = { member: ['사랑방원', r.name], training: ['훈련', r.name], note: [r.c === 'note' && kindOf(r), r.c === 'note' && noteName(r)], memo: [`${who} 메모`, r.text], care: [`${who} 연락 기록`, r.text || HOW[r.how]], event: ['일정', r.title || [who, EVENT[r.type]].filter(Boolean).join(' ')] }[r.c] || ['기록', who];
+    const r = l.find((x) => x.c === 'member') || l.find((x) => x.c === 'training') || l.find((x) => x.c !== 'pic') || l[0], up = r.c === 'pic' && V.peek(r.of), who = V.peek(r.mid)?.name || '';
+    const [kind, name] = { member: ['사랑방원', r.name], training: ['훈련', r.name], note: [r.c === 'note' && kindOf(r), r.c === 'note' && noteName(r)], memo: [`${who} 메모`, r.text], care: [`${who} 연락 기록`, r.text || HOW[r.how]], event: ['일정', r.title || [who, EVENT[r.type]].filter(Boolean).join(' ')], pic: ['사진', up?.c === 'note' ? noteName(up) : up?.title || [V.peek(up?.mid)?.name, EVENT[up?.type]].filter(Boolean).join(' ')] }[r.c] || ['기록', who];
     return { at, r, kind, name, n: l.length, ids: l.map((x) => x.id), left: Math.max(0, Math.ceil((at + V.KEEP_DAYS * 864e5 - Date.now()) / 864e5)) };
   });
 }
 // 사람이나 훈련이 없으면 되돌려도 보이지 않는 기록인지
-export const orphan = (t) => ['memo', 'week', 'prog', 'care'].includes(t.r.c) && !V.get(t.r.mid);
+export const orphan = (t) => (t.r.c === 'pic' && !V.get(t.r.of)) || ['memo', 'week', 'prog', 'care'].includes(t.r.c) && !V.get(t.r.mid);
 
 // 백업: 마지막 날짜와 알림 미루기는 기기끼리 함께 쓴다
 export const BACKUP_DAYS = 30;

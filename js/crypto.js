@@ -16,11 +16,11 @@ async function derive(secret, salt, iter) {
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, k, 256));
 }
 const aes = (rawKey) => crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['encrypt', 'decrypt']);
-async function seal(rawKey, bytes) {
+export async function seal(rawKey, bytes) {
   const iv = rnd(12);
   return { iv: b64(iv), ct: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aes(rawKey), bytes)) };
 }
-const unseal = async (rawKey, box) =>
+export const unseal = async (rawKey, box) =>
   new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, await aes(rawKey), unb64(box.ct)));
 
 const normCode = (s) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
