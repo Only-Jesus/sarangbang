@@ -656,11 +656,17 @@ document.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing || !rtOf(e.target)) return;
   const k = { KeyB: 'b', KeyU: 'u' }[e.code]; if (k) { e.preventDefault(); decorate(k); }
 });
+// 여러 줄을 고르고 한글을 치면 브라우저가 줄을 남기거나 글자를 겹쳐 넣을 때가 있어, 고른 글을 먼저 지우고 쓰게 한다
+document.addEventListener('keydown', (e) => {
+  const t = e.keyCode === 229 && /^Key[A-Z]$/.test(e.code) && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey && rtOf(e.target), x = t && R.sel(t);
+  if (x && R.plain(t).slice(x.s, x.e).includes('\n')) document.execCommand('delete');
+});
 // 저장하지 않는 꾸밈(기울임, 목록 등)은 들어오지 않게 한다
 document.addEventListener('beforeinput', (e) => {
   if (busy || !rtOf(e.target)) return;
   const k = { formatBold: 'b', formatUnderline: 'u' }[e.inputType];
   if (k || /^format|List$|HorizontalRule$/.test(e.inputType)) e.preventDefault();
+  if (e.inputType === 'insertLineBreak' && !e.isComposing) { e.preventDefault(); document.execCommand('insertParagraph'); }   // Shift+Enter 도 같은 줄 바꿈으로
   if (k) decorate(k);
 });
 const MARK = 'text/x-sarangbang';

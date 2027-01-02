@@ -1,7 +1,7 @@
 // 쓰는 화면에서 바로 꾸민 모양이 보이는 글칸(.rt). 글자 입력과 줄 바꿈, 되돌리기는 브라우저에 맡기고,
 // 저장할 때만 화면의 모양을 fmt.js 의 저장 모양으로 읽어 낸다.
 import { h, raw } from './util.js';
-import { read, write, parts } from './fmt.js';
+import { read, write, parts, strip } from './fmt.js';
 export const HEX = { 빨강: '#c9252f', 파랑: '#1f5fd6', 초록: '#1b7b4d' };
 const NONE = '#000001', DARK = { 빨강: '#ff8a94', 파랑: '#86b4ff', 초록: '#4fd39a' }; // DARK: styles.css 의 어두운 화면 색
 const rgb = (x) => `rgb(${[1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16)).join(', ')})`;
@@ -78,19 +78,23 @@ function splice({ L, s, e }, add) {
   });
   return out;
 }
+// 여러 줄을 넣는 동안에는 줄마다 저장하지 않고 다 넣은 뒤에 한 번만 알린다
+let quiet = false;
+addEventListener('input', (e) => { if (quiet) e.stopImmediatePropagation(); }, true);
 // 저장 모양의 글이나 보통 글을 커서 자리에 넣는다
 export function insert(root, text, decorated) {
   root.focus({ preventScroll: true });
   const t = text.replace(/\r\n?/g, '\n'), ls = t.split('\n');
   if (ls.length === 1 && !decorated) return cmd('insertText', t);
-  // 여러 줄은 <br>로 이어 한 번에 넣는다(되돌리기도 한 번). 앞뒤의 빈 줄은 줄 바꿈으로 넣는다
-  const was = sel(root), list = decorated ? ls : ls.map((l) => write([...l].flatMap((c) => c.split('')).map((ch) => ({ ch })))); let tail = 0; const want = was && splice(was, list.map(read));
-  while (list.length > 1 && !list[list.length - 1]) { list.pop(); tail++; }
-  while (list.length > 1 && !list[0]) { list.shift(); cmd('insertParagraph'); }
-  const body = list.map((l) => String(h`${draw(parts(l))}`)).join('<br>'); if (body) cmd('insertHTML', body);
-  while (tail--) cmd('insertParagraph');
+  // 줄마다 엔터와 글자로 넣는다. <br>로 이어 넣으면 한 칸에 여러 줄이 들어가, 나중에 그 줄을 골라 바꿀 때 브라우저가 윗줄과 붙여 버린다
+  const was = sel(root), list = decorated ? ls : ls.map((l) => write([...l].flatMap((c) => c.split('')).map((ch) => ({ ch })))), want = was && splice(was, list.map(read));
+  const plainLine = !decorated || ls.every((l) => strip(l) === l);   // 꾸민 곳이 없으면 글자로 넣어 한 번에 되돌릴 수 있게
+  const stop = () => { const x = sel(root); if (x) { getSelection().removeAllRanges(); setSel(root, x.s, x.e); } };   // 앞뒤로 친 글과 따로 되돌려지게
+  quiet = true; stop();
+  try { if (ls.length > 300) cmd('insertHTML', list.map((l) => String(h`${draw(parts(l))}`)).join('<br>')); else ls.forEach((l, i) => { if (i) cmd('insertParagraph'); if (l) plainLine ? cmd('insertText', l) : cmd('insertHTML', String(h`${draw(parts(l))}`)); }); } finally { quiet = false; }
   // 브라우저가 줄을 잘못 이은 드문 경우에는 맞는 글로 다시 그린다
-  if (want && plain(root) !== flat(want)) { root.innerHTML = html(want.map(write).join('\n')); setSel(root, was.s + flat(list.map(read)).length); root.dispatchEvent(new Event('input', { bubbles: true })); }
+  if (want && plain(root) !== flat(want)) { root.innerHTML = html(want.map(write).join('\n')); setSel(root, was.s + flat(list.map(read)).length); }
+  stop(); root.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 }
 export const nowColor = () => NAME.get(document.queryCommandValue('foreColor')) || '';
