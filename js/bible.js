@@ -4,19 +4,29 @@ const B = '창세기 창,출애굽기 출,레위기 레,민수기 민,신명기 
 const NO = new Map(B.flatMap(([n, a], i) => [[n, i], [a, i]])); for (const [n, i] of [['룻', 7], ['시편', 18], ['요한1서', 61], ['요한2서', 62], ['요한3서', 63], ['계시록', 65], ['애가', 24]]) NO.set(n, i);
 const got = new Map();
 
-// '창세기 1:1', '창 1:1-3', '시편 23편', '요 3장 16절' → { b, c, v, w }
+// '창세기 1:1', '시편23편 1~6절', '시편 23편', '요 3장 16절', '창 1:1~2:3' → { b, c, v, d, w }: c장 v절부터 d장 w절까지
+// v 가 0 이면 장 전체, w 가 END 이면 그 장 끝까지('1~' 까지만 쓴 동안)
+const NAMES = [...NO.keys()].sort((x, y) => y.length - x.length), END = 999;
 export function parse(s) {
-  const m = s.trim().match(/^([가-힣]+[123]?[가-힣]*)\s*(\d{1,3})\s*(?:[장편:]\s*(?:(\d{1,3})\s*절?\s*(?:[-~–]\s*(\d{1,3})\s*절?)?)?)?$/), b = m && NO.get(m[1]); if (b == null) return null;
-  const v = +m[3] || 0, w = +m[4] || v; return +m[2] && w >= v ? { b, c: +m[2], v, w } : null;
+  const t = s.trim().replace(/[∼〜～–—―-]/g, '~').replace(/(\d)\s+(?=\d)/g, '$1:').replace(/\s+/g, '').replace('부터', '~').replace(/까지$/, '').replace(/~+/g, '~');
+  const n = NAMES.find((x) => t.startsWith(x) && /\d/.test(t[x.length] || '')); if (!n) return null;
+  const m = t.slice(n.length).match(/^(\d{1,3})(?:[장편:](?:(\d{1,3})절?(?:(~)(?:(?:(\d{1,3})[장편:])?(\d{1,3})절?)?)?)?)?$/); if (!m) return null;
+  const c = +m[1], v = +m[2] || 0, d = +m[4] || c, w = m[5] ? +m[5] : m[3] ? END : v;
+  return c && (m[2] === undefined || v) && (m[5] === undefined || w) && (d > c || (d === c && w >= v)) ? { b: NO.get(n), c, v, d, w } : null;
 }
 const load = (b) => { if (!got.has(b)) got.set(b, fetch(`bible/${String(b + 1).padStart(2, '0')}.json`).then((r) => { if (!r.ok) throw r.status; return r.json(); }).catch((e) => { got.delete(b); throw e; })); return got.get(b); };
 // 구절을 읽는다. 없는 장절이면 null, 본문을 읽지 못하면 오류
 export async function find(r) {
-  const ch = (await load(r.b))[r.c - 1]; if (!ch || r.v > ch.length) return null;
-  let v = r.v || 1, w = r.v ? Math.min(r.w, ch.length) : ch.length; while (ch[v - 1] === 0) v--; while (ch[w] === 0) w++;
-  const list = []; for (let i = v; i <= w; i++) if (ch[i - 1] === 0) list.at(-1)[2] = i; else list.push([i, ch[i - 1], i]);
-  const name = B[r.b][0], psalm = r.b === 18;
-  return { label: !r.v ? `${name} ${r.c}${psalm ? '편' : '장'}` : `${name} ${r.c}:${v}${w > v ? `-${w}` : ''}`, list: list.map(([a, t, b]) => [b > a ? `${a}-${b}` : a, t]) };
+  const bk = await load(r.b), psalm = r.b === 18, name = B[r.b][0], first = bk[r.c - 1], last = bk[r.d - 1];
+  if (!first || !last || r.v > first.length) return null;
+  let v = r.v || 1, w = r.v ? Math.min(r.w, last.length) : last.length; while (first[v - 1] === 0) v--; while (last[w] === 0) w++;
+  const list = [], many = r.d > r.c;
+  for (let c = r.c; c <= r.d; c++) {
+    const ch = bk[c - 1], from = c === r.c ? v : 1, to = c === r.d ? w : ch.length, part = [];
+    for (let i = from; i <= to; i++) if (ch[i - 1] === 0) part.at(-1)[2] = i; else part.push([i, ch[i - 1], i]);
+    list.push(...part.map(([x, t, y]) => [`${many ? `${c}:` : ''}${y > x ? `${x}-${y}` : x}`, t]));
+  }
+  return { label: !r.v ? `${name} ${r.c}${psalm ? '편' : '장'}` : many ? `${name} ${r.c}:${v}-${r.d}:${w}` : `${name} ${r.c}:${v}${w > v ? `-${w}` : ''}`, list };
 }
-export const label = (r) => `${B[r.b][0]} ${r.c}${r.v ? `:${r.v}${r.w > r.v ? `-${r.w}` : ''}` : r.b === 18 ? '편' : '장'}`;
+export const label = (r) => `${B[r.b][0]} ${r.c}${!r.v ? (r.b === 18 ? '편' : '장') : `:${r.v}${r.d > r.c ? `-${r.d}:${r.w}` : r.w === END ? '-' : r.w > r.v ? `-${r.w}` : ''}`}`;
 export const text = (x) => x.list.length === 1 ? `${x.list[0][1]} (${x.label}, 개역한글)` : `${x.label} (개역한글)\n${x.list.map(([n, t]) => `${n} ${t}`).join('\n')}\n`;

@@ -83,7 +83,7 @@ function prepCard(fold) {
     ${both && h`<div class="seg" role="group" aria-label="주일 고르기">${both.map((d, i) => h`<button data-act="prepWeek" data-v="${i}" aria-pressed="${String(d === date)}">${i ? '다가오는 주일' : '지난 주일'} ${sd(d)}</button>`)}</div>`}
     <h3>리더모임 공지</h3>${area(sc, 'notice', r.notice, '리더모임에서 나눈 내용과 사랑방에 전할 공지')}
     <h3>사랑방 준비</h3>${area(sc, 'plan', r.plan, '주제, 본문, 나눌 질문, 준비물')}
-    <div id="preprefs">${prepRefs(r)}</div><p class="mut">@창세기 1:1처럼 적으면 말씀이, @ 뒤에 제목을 적으면 설교가 들어갑니다.</p>`}</section>`;
+    <div id="preprefs">${prepRefs(r)}</div><p class="mut">@시편 23:1-6처럼 적으면 말씀이, @ 뒤에 제목을 적으면 설교가 들어갑니다.</p>`}</section>`;
 }
 const careRow = (c) => h`<div class="care-row"><a href="#/m/${c.m.id}"><strong>${c.m.name}</strong>${c.why && h` <span class="tag">${M.WHY[c.why]}</span>`}<small>${c.n}주 연속 결석 · ${c.last ? `마지막 출석 ${sd(c.last)}` : '출석 기록 없음'}</small>
   <small class="${c.log ? '' : 'late'}">${c.log ? [`${sd(c.log.date)} ${M.HOW[c.log.how]}`, nextText(c.log)].filter(Boolean).join(' · ') : '아직 연락 기록이 없습니다'}</small></a>
@@ -287,7 +287,7 @@ export function noteEdit(n) {
   ${n.type === 'sermon' ? h`${f('ref', '본문 말씀 (예: 요한복음 15:1-8)')}<div class="two"><div>${pickF('who', '설교자')}</div><div>${pickF('church', '교회')}</div></div>` : f('ref', '말씀 구절 (선택)')}
   <div class="sub in"><h3>${T.body}</h3><button class="btn tiny" data-act="atBtn">@ 설교 불러오기</button></div>${fmtBar()}${area(sc, 'body', n.body, T.body, 'tall')}${picBox(n.id)}
   ${n.type === 'sermon' ? h`<div class="kwbox"><div class="sub in"><h3>키워드 <small>${K.MAX}개까지</small></h3><button type="button" class="btn tiny" data-act="kwAi" data-id="${n.id}">Claude로 뽑기</button></div><div id="kw" data-id="${n.id}">${keyBox(n)}</div><form data-form="kw" class="kwadd"><input name="kw" list="dl-kw" autocomplete="off" maxlength="60" placeholder="직접 적기" aria-label="키워드 직접 적기"><datalist id="dl-kw">${M.tagCount().map(([t]) => h`<option value="${t}"></option>`)}</datalist><button class="btn soft">추가</button></form></div>` : ''}
-  ${n.type === 'sermon' ? Object.keys(M.PARTS).filter((k) => !M.PARTS[k].old || D.strip(n[k]).trim()).map(part) : ''}<small class="mut">@창세기 1:1처럼 적으면 말씀이, @ 뒤에 제목이나 이름을 적으면 설교나 사랑방원이 들어갑니다. 글을 고르고 ‘가’ 단추를 누르면 바로 꾸며집니다. 글은 자동으로 저장됩니다.</small></div></div>`;
+  ${n.type === 'sermon' ? Object.keys(M.PARTS).filter((k) => !M.PARTS[k].old || D.strip(n[k]).trim()).map(part) : ''}<small class="mut">@시편 23:1-6처럼 적으면 말씀이, @ 뒤에 제목이나 이름을 적으면 설교나 사랑방원이 들어갑니다. 글을 고르고 ‘가’ 단추를 누르면 바로 꾸며집니다. 글은 자동으로 저장됩니다.</small></div></div>`;
 }
 
 // ---------- 훈련 ----------
