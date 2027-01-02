@@ -37,6 +37,7 @@ const emit = (type) => subs.forEach((f) => f(type));
 const setStatus = (s) => { if (s !== status) { status = s; emit('status'); } };
 export const getStatus = () => status;
 export const isOpen = () => !!S;
+export const unsent = () => !!(S?.dirty && cloud);   // 아직 서버에 올리지 않은 기록이 있음
 export const exists = async () => !!(await load());
 export const localState = async () => { const v = await load(); return !v ? 'none' : v.pin ? 'pin' : 'code'; };
 

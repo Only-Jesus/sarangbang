@@ -72,4 +72,5 @@ class H(SimpleHTTPRequestHandler):
         self.err('UNKNOWN')
 
 H.extensions_map = {**H.extensions_map, '.js': 'text/javascript', '.webmanifest': 'application/manifest+json'}
+ThreadingHTTPServer.request_queue_size = 64   # 여러 창이 한꺼번에 열려도 접속을 거절하지 않게
 ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1]) if len(sys.argv) > 1 else 8765), partial(H, directory=str(ROOT))).serve_forever()

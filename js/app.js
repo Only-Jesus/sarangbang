@@ -125,13 +125,30 @@ V.on((t) => {
   if (t === 'data' && V.isOpen()) { if (isTyping()) stale = true; else render(); }
 });
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !isTyping()) render(); }, 250));
-function enter() { shell = false; render(); lastTop = route()[0]; touchIdle(); navigator.storage?.persist?.(); }
+// 앱을 켜 둔 채 날짜가 바뀌면 이번 주와 오늘로 옮긴다. 쓰는 중이면 다 쓴 뒤에 옮긴다
+let day = today();
+function newDay(force) {
+  const t = today(); if (!force && (t === day || isTyping())) return;
+  if (force || ui.week === sundayOf(day)) ui.week = sundayOf(t); if (force || ui.month === day.slice(0, 7)) ui.month = t.slice(0, 7); if (force || ui.day === day) ui.day = t;
+  ui.prepPast = false; day = t; if (!force && V.isOpen()) render();
+}
+function enter() { shell = false; newDay(true); render(); lastTop = route()[0]; touchIdle(); navigator.storage?.persist?.(); }
 async function lock() { closeMenu(); try { await V.lock(); } catch (e) { console.error(e); } shell = false; draft = null; imp = null; restoreText = ''; ui.q = ui.qs = ui.sTag = ui.qb = ui.qbBack = ''; ui.bf = null; ui.bs = { k: '', l: [] }; kwAi = null; evPics = null; P.clear(); pv.close(); pv.innerHTML = ''; dropPics(); dlg.innerHTML = ''; await gate(); }
 
 // ---------- 대화상자 ----------
-const openDlg = (title, body, form) => { closeMenu(); dlg.innerHTML = h`<form method="dialog" data-form="${form}" novalidate><header><h2>${title}</h2><button type="button" class="ib" data-act="close" aria-label="닫기">✕</button></header><div class="dbody">${body}</div></form>`; if (!dlg.open) dlg.showModal(); };
+let dirty = false, downOut = false;   // dirty: 창에 적다 만 내용이 있음
+const openDlg = (title, body, form) => { closeMenu(); dirty = /^(memo2|import2|ask)$/.test(form); dlg.innerHTML = h`<form method="dialog" data-form="${form}" novalidate><header><h2>${title}</h2><button type="button" class="ib" data-act="close" aria-label="닫기">✕</button></header><div class="dbody">${body}</div></form>`; if (!dlg.open) dlg.showModal(); };
 const closeDlg = () => { if (dlg.open) dlg.close(); dlg.innerHTML = ''; if (V.isOpen()) render(); };
-dlg.addEventListener('click', (e) => { if (e.target === dlg) closeDlg(); });
+// 바깥을 누르거나 Esc(휴대폰의 뒤로)로 닫을 때, 적던 내용이 있으면 닫지 않고 알린다
+const unsaved = () => {
+  if (!dirty && !evPics?.add.length) return false;
+  const t = '적던 내용이 있습니다. 저장하거나 ✕를 눌러 닫아 주세요.', e = $('.err', dlg); if (e) { e.textContent = t; e.scrollIntoView({ block: 'nearest' }); } else toast(t);
+  return true;
+};
+dlg.addEventListener('input', () => { dirty = true; });
+dlg.addEventListener('pointerdown', (e) => { downOut = e.target === dlg; });
+dlg.addEventListener('click', (e) => { if (e.target === dlg && downOut && !unsaved()) closeDlg(); });
+dlg.addEventListener('cancel', (e) => { if (e.target === dlg && unsaved()) e.preventDefault(); });
 dlg.addEventListener('close', () => { if (!dlg.open && dlg.innerHTML) closeDlg(); });   // Esc 로 닫은 경우
 const fld = (l, name, v, type = 'text', ex = '') => h`<label class="fld"><span>${l}</span><input name="${name}" type="${type}" value="${v ?? ''}" ${raw(ex)}></label>`;
 const sel = (l, name, opts, v) => h`<label class="fld"><span>${l}</span><select name="${name}">${opts.map(([k, t]) => h`<option value="${k}" ${String(v ?? '') === String(k) ? raw('selected') : ''}>${t}</option>`)}</select></label>`;
@@ -143,7 +160,9 @@ const hid = (o) => Object.entries(o).map(([k, v]) => h`<input type="hidden" name
 const acts = {
   demoReset: () => DEMO && openDlg('처음 상태로 되돌릴까요?', h`<p>연습용 사랑방에서 바꾼 내용이 모두 사라지고, 가상 인원 10명의 처음 기록으로 돌아갑니다. 실제 사랑방에는 영향이 없습니다.</p><footer><button type="button" class="btn danger" data-act="demoResetOk">되돌리기</button><span class="grow"></span><button class="btn pri">그대로 두기</button></footer>`, ''),
   demoResetOk: async () => { await V.resetDemo(); shell = false; draft = null; imp = null; dlg.close(); dlg.innerHTML = ''; await start(); },
-  close: () => closeDlg(), lock, sync: () => V.resume(),
+  // 방금 쓴 글이 다른 기기에도 보이도록, 올리는 동안 잠깐(길어야 2.5초) 기다렸다가 잠근다
+  lock: async () => { if (V.unsent()) { toast('기록을 올리고 잠급니다…'); await Promise.race([V.resume(), new Promise((r) => setTimeout(r, 2500))]); } await lock(); },
+  close: () => closeDlg(), sync: () => V.resume(),
   week: (d) => { ui.week = addDays(ui.week, +d.d); render(); },
   weekPick: (d) => {
     const mon = d.mon || ui.week.slice(0, 7), [y, m] = mon.split('-').map(Number), cur = sundayOf(today()), move = (n) => iso(new Date(y, m - 1 + n, 1)).slice(0, 7), ms = M.members();
@@ -714,15 +733,23 @@ document.addEventListener('focusout', (e) => { if (e.target === mt) closeMenu();
 let lastUse = Date.now(); const touchIdle = () => { lastUse = Date.now(); };
 for (const t of ['pointerdown', 'keydown', 'wheel', 'touchmove']) addEventListener(t, touchIdle, { passive: true });
 const idleCheck = () => { if (V.isOpen() && Date.now() - lastUse > pref.lockMin * 60000) { lock(); return true; } };
-setInterval(() => { if (!idleCheck() && V.isOpen() && document.visibilityState === 'visible') V.resume(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!V.isOpen()) return; if (document.visibilityState === 'hidden') { V.flush().catch(() => {}); V.resume(); } else if (!idleCheck()) V.resume(); });
+setInterval(() => { if (!idleCheck() && V.isOpen() && document.visibilityState === 'visible') { newDay(); V.resume(); } }, 30000);
+document.addEventListener('visibilitychange', () => { if (!V.isOpen()) return; if (document.visibilityState === 'hidden') { V.flush().catch(() => {}); V.resume(); } else if (!idleCheck()) { newDay(); V.resume(); } });
 addEventListener('online', () => V.resume()); addEventListener('pagehide', () => { V.flush().catch(() => {}); });
 
 // 연습용 화면은 처음 열 때 가상 기록을 준비한다
 async function start() {
+  root.textContent = '';   // 파일을 모두 받았으니 '불러오지 못하고 있습니다' 안내는 치운다
   if (DEMO && await V.localState() === 'none') try { const r = await fetch('demo.json', { cache: 'no-cache' }); if (r.ok) { const t = await r.text(); await V.startFromFile(t); await V.openWithCode(JSON.parse(t).code, '0000'); await V.lock(); } } catch (e) { console.error(e); }
   await gate();
 }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// 글꼴은 화면이 뜬 뒤에 받는다. 인터넷이 먹통이어도 앱이 기다리지 않는다
+document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap' }));
+// 새 버전을 받으면: 비밀번호를 누르기 전이면 바로 새로 열고, 쓰는 중이면 다음에 열 때 바뀐다
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker, had = !!sw.controller;
+  sw.addEventListener('controllerchange', () => { if (!had) return; if (V.isOpen() || $('input', root)?.value || $('form[data-form=code],form[data-form=create]', root)) toast('새 버전을 받았습니다. 앱을 닫았다 열면 바뀝니다.'); else location.reload(); });
+  sw.register('sw.js').then((r) => { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); }); }).catch(() => {});
+}
 if (!crypto?.subtle) root.textContent = '이 앱은 https 주소에서 열어야 합니다.'; else start();
