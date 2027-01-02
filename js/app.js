@@ -69,6 +69,7 @@ function page() {
     const k = x.join('/'); if (ui.bs.k !== k) ui.bs = { k, l: [] };
     localStorage.bible = `${x[0] + 1}/${x[1]}`; return ['bible', W.bible(...x)];
   }
+  if (a === 'meet') return ['', W.meet()];
   if (a === 'train') return ['train', W.train()];
   if (a === 'set') return ['set', W.settings(pref)];
   if (a === 'new' && M.NOTE[b]) {
@@ -220,7 +221,17 @@ const acts = {
     if (d.id) { const n = V.get(d.id); if (!n) { closeDlg(); return toast('그 글을 찾지 못했습니다. 삭제된 글일 수 있어요.'); } V.patch(d.id, {}, { body: add(n.body) }); closeDlg(); return toast(`‘${M.noteName(n)}’에 넣었습니다.`); }
     const id = uid('n'); V.patch(id, { c: 'note', type: d.t, date: d.t === 'sermon' ? sundayOf(today()) : today() }, { ref: s.label, body: s.text }); closeDlg(); go(`n/${id}/edit`);
   },
-  prepGo: (d) => { ui.week = d.d; ui.prepPast = d.d === sundayOf(today()); ui.prepOpen = true; go(''); },
+  prepGo: (d) => {
+    ui.week = d.d; ui.prepPast = d.d === sundayOf(today()); ui.prepOpen = true; if (d.tab) ui.prepTab = { d: d.d, v: d.tab };
+    if (route()[0]) go(''); else render(); setTimeout(() => $('.prep')?.scrollIntoView({ block: 'start' }), 60);
+  },
+  prepTab: (d) => { ui.prepTab = { d: d.d, v: d.v }; render(); },
+  chore: (d) => { if (!V.get(d.id)) return; const v = M.setChore(d.id, d.t); render(); toast(v ? '끝낸 일로 표시했습니다. 지난 모임에서 되돌릴 수 있습니다.' : '다시 할 일로 바꿨습니다.'); },
+  ansForm: (d) => {
+    const r = V.get(d.id); if (!r) return;
+    openDlg('기도 응답', h`${hid({ id: d.id })}<p class="pre clip2">${r.c === 'week' ? r.prayer : r.c === 'memo' ? r.text : M.noteName(r)}</p>${fld('응답된 날', 'ans', r.ans || today(), 'date')}${txt('어떻게 응답됐나요? (선택)', 'ansT', r.ansT)}${foot(r.ans && h`<button type="button" class="btn danger" data-act="ansDel" data-id="${d.id}">표시 지우기</button>`)}`, 'ans');
+  },
+  ansDel: (d) => { if (V.get(d.id)) V.patch(d.id, {}, { ans: '', ansT: '' }); closeDlg(); toast('응답 표시를 지웠습니다.'); },
   prepFold: (d, el) => { ui.prepOpen = el.getAttribute('aria-expanded') !== 'true'; render(); },
   prepWeek: (d) => { ui.prepPast = d.v === '0'; render(); },
   todoFold: () => { ui.todoOpen = !ui.todoOpen; localStorage.todo = ui.todoOpen ? '1' : '0'; render(); },
@@ -470,6 +481,11 @@ const forms = {
     const text = d.text.trim(); if (!text) return '내용을 적어 주세요.'; if (!validDate(d.date)) return '날짜를 골라 주세요.';
     V.patch(d.id || uid('k'), { c: 'memo', mid: d.mid }, { k: d.k, date: d.date, text }); closeDlg(); toast('메모를 저장했습니다.');
   },
+  ans: (d) => {
+    const r = V.get(d.id); if (!r) { closeDlg(); return toast('그 기도제목을 찾지 못했습니다.'); }
+    if (!validDate(d.ans)) return '응답된 날을 골라 주세요.'; if (d.ans > today()) return '응답된 날은 오늘까지만 고를 수 있습니다.'; if (d.ans < r.date) return `기도제목을 적은 날(${md(r.date)})보다 앞설 수 없습니다.`;
+    V.patch(d.id, {}, { ans: d.ans, ansT: d.ansT.trim() }); closeDlg(); toast('응답된 기도에 모아 두었습니다.');
+  },
   kw: (d, f) => { const l = K.split(d.kw); if (l.length) addTags(l); f.elements.kw.value = ''; },
   kwReply: (d) => {
     const got = K.readReply(d.reply, M.notes(['sermon'])); if (!got?.length) return 'Claude가 답한 내용 전체를 복사해 붙여 넣어 주세요.';
@@ -576,7 +592,7 @@ document.addEventListener('input', (e) => {
 function save(el, p) {
   const [k, a, b] = el.dataset.scope.split('|');
   if (k === 'week') return M.patchWeek(a, b, p);
-  if (k === 'prep') { const r = V.patch(a, { c: 'prep', date: b }, p), e = $('#preprefs'); if (e) e.innerHTML = h`${W.prepRefs(r)}`; return r; }
+  if (k === 'prep') { const r = V.patch(a, { c: 'prep', date: b }, p), e = $('#preprefs'); if (e) e.innerHTML = h`${W.prepRefs(r)}`; const t = 'next' in p && $('.todo'); if (t) t.outerHTML = h`${W.todoCard(ui.todoOpen)}`; return r; }
   const isNew = !V.get(a);
   const r = V.patch(a, isNew ? draft || {} : {}, p);
   if (isNew && route()[0] === 'new') { history.replaceState(null, '', `#/n/${a}/edit`); curHash = location.hash; }
