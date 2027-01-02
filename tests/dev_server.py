@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LOCAL = '--local' in sys.argv
 NOPICS = '--nopics' in sys.argv   # 사진 규칙을 넣기 전의 서버 흉내
 users, tokens, vaults, pics, lock = {}, {}, {}, {}, threading.Lock()
+sent = {'GET': 0, 'PUT': 0, 'DELETE': 0}   # 저장소가 내려보낸 양(/__sent 로 확인)
 CONFIG = "export const CONFIG={apiKey:'test',databaseURL:location.origin+'/db',account:'sarangbang-leader@example.com',authBase:location.origin+'/id',tokenBase:location.origin+'/tok'};"
 
 class H(SimpleHTTPRequestHandler):
@@ -19,6 +20,8 @@ class H(SimpleHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store'); super().end_headers()
     def out(self, code, obj, ctype='application/json'):
         b = (obj if isinstance(obj, str) else json.dumps(obj)).encode()
+        if code == 200 and self.command != 'GET' and 'print=silent' in self.path: code, b = 204, b''
+        if self.path.startswith('/db/'): sent[self.command] += len(b)
         self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
     def body(self): return self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()
     def err(self, m, code=400): self.out(code, {'error': {'message': m}})
@@ -38,6 +41,7 @@ class H(SimpleHTTPRequestHandler):
     def do_DELETE(self): self.pic('DELETE')
     def do_GET(self):
         if self.path.startswith('/db/pics/'): return self.pic('GET')
+        if self.path == '/__sent': return self.out(200, sent)
         if self.path == '/__pics': return self.out(200, len(pics))
         if self.path.startswith('/js/config.js'): return self.out(200, "export const CONFIG={apiKey:'',databaseURL:'',account:'sarangbang-leader@example.com'};" if LOCAL else CONFIG, 'text/javascript')
         if self.path.startswith('/db/'):

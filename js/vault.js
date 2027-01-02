@@ -171,6 +171,8 @@ async function req(url, opt) {
   console.error('동기화 서버 응답', r.status, m);
   fail('SERVER');
 }
+// print=silent: 서버가 방금 올린 내용을 그대로 되돌려 보내지 않게 한다(내려받기 사용량 절약)
+const upload = (url, b) => req(url + '&print=silent', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 const jpost = (b) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 const setSession = (j) => { cloud = { uid: j.localId || cloud.uid, idToken: j.idToken, refreshToken: j.refreshToken, exp: Date.now() + (+j.expiresIn - 120) * 1000 }; };
 const account = async (op, body) => setSession(await req(`${ID}/v1/accounts:${op}?key=${encodeURIComponent(CONFIG.apiKey)}`, jpost({ ...body, returnSecureToken: true })));
@@ -225,7 +227,7 @@ export function syncPics() {
         if (S !== s || !cloud) return;
         const job = await load('picq:' + id); if (job === 'up' && !s.recs[id]) continue;   // 기록이 아직 없거나 다른 사랑방의 사진
         const box = job === 'up' && await load('pic:' + id);
-        if (box) await req(await picUrl(id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(box) });
+        if (box) await upload(await picUrl(id), box);
         else if (job === 'gone') await req(await picUrl(id), { method: 'DELETE' });
         picDenied = false; if (await load('picq:' + id) === job) await drop('picq:' + id);
       }
@@ -271,7 +273,7 @@ async function doSync() {
       const box = await C.sealJson(s.dek, { recs: s.recs, cred: s.cred });
       const next = s.rev + 1;
       try {
-        await req(await dbUrl(), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rev: next, at: Date.now(), header: JSON.stringify(s.header), ...box }) });
+        await upload(await dbUrl(), { rev: next, at: Date.now(), header: JSON.stringify(s.header), ...box });
       } catch (e) {
         if (e.code === 'DENIED' && i < 4) continue;   // 그 사이 다른 기기가 저장함 → 다시 받아 합친다
         throw e;
