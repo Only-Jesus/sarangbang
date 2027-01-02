@@ -66,6 +66,14 @@ export const prayers = (mid) => [
   ...mentions(mid).filter((n) => n.c === 'note' && n.type !== 'sermon').map((n) => ({ date: n.date, k: 'note', r: n })),
 ].sort((a, b) => a.date.localeCompare(b.date));
 
+// 리더모임 공지와 사랑방 준비: 주일마다 하나. 이번 주를 볼 때는 다가오는 주일의 것을 보인다
+export const prepId = (date) => `g-${date}`;
+export const prep = (date) => V.get(prepId(date));
+export function prepDate() {
+  const cur = sundayOf(today()), mid = today() !== cur;      // mid: 주일이 지난 뒤, 다음 주일 전
+  return { date: ui.week === cur && mid && !ui.prepPast ? addDays(cur, 7) : ui.week, both: ui.week === cur && mid ? [cur, addDays(cur, 7)] : null };
+}
+
 // 연속 결석: 예배 출석을 표시한 주만 센다. 표시하지 않은 주는 건너뛴다.
 export function absence(mid) {
   const ws = weeksOf(mid).filter((w) => w.worship && w.date <= today());
@@ -149,4 +157,4 @@ export const BACKUP_DAYS = 30;
 export const backup = () => { const r = V.get('x-backup'), at = r?.at || ''; return { at, days: at ? Math.max(0, daysBetween(at, today())) : null, due: members().length > 0 && (!at || daysBetween(at, today()) >= BACKUP_DAYS) && !(r?.later > today()) }; };
 export const setBackup = (p) => V.patch('x-backup', { c: 'set' }, p);
 
-export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', sKind: '', sView: 'list', sTag: '', parts: {}, moreWeeks: false, todoOpen: localStorage.todo !== '0' };
+export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', sKind: '', sView: 'list', sTag: '', parts: {}, moreWeeks: false, prepPast: false, prepOpen: null, todoOpen: localStorage.todo !== '0' };

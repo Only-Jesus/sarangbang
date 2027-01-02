@@ -51,13 +51,14 @@ const badPin = (d) => !V.PIN.test(d.pin) ? '숫자 4자리로 정해 주세요.'
 
 // ---------- 화면 그리기 ----------
 const route = () => decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/');
+const wide = matchMedia('(min-width:1000px)'); wide.addEventListener('change', () => { if (V.isOpen() && ['', 'm'].includes(route()[0])) { if (isTyping()) stale = true; else render(); } });
 let draft = null, stale = false, lastTop = null, shell = false; const scrolls = {};
 const go = (hash, replace) => replace ? location.replace('#/' + hash) : (location.hash = '#/' + hash);
 const isTyping = () => dlg.open || (document.activeElement?.matches?.('textarea,input,select,.rt') && $('#view')?.contains(document.activeElement));
 
 function page() {
   const [a, b, c] = route();
-  if (a === 'm') { const m = V.get(b); return m ? ['', W.home(b)] : go('', true); }
+  if (a === 'm') { const m = V.get(b); return m ? ['', W.home(b, wide.matches)] : go('', true); }
   if (a === 'cal') return ['cal', W.cal()];
   if (a === 'pray') return ['pray', W.pray()];
   if (a === 'sermon') return ['sermon', W.sermon()];
@@ -69,7 +70,7 @@ function page() {
   }
   if (a === 'n') { const n = V.get(b); if (!n) return go('pray', true); return [n.type === 'sermon' ? 'sermon' : 'pray', c === 'edit' ? W.noteEdit(n) : W.note(n)]; }
   if (a) return go('', true);
-  return ['', W.home()];
+  return ['', W.home('', wide.matches)];
 }
 function render() {
   if (!V.isOpen()) return;
@@ -186,6 +187,8 @@ const acts = {
   },
   nextIn: (d, el) => { const f = el.form.elements; f.next.value = d.n ? addDays(validDate(f.date.value) ? f.date.value : today(), +d.n) : ''; },
   careDel: (d) => { V.remove(d.id); closeDlg(); binned('연락 기록을'); },
+  prepFold: (d, el) => { ui.prepOpen = el.getAttribute('aria-expanded') !== 'true'; render(); },
+  prepWeek: (d) => { ui.prepPast = d.v === '0'; render(); },
   todoFold: () => { ui.todoOpen = !ui.todoOpen; localStorage.todo = ui.todoOpen ? '1' : '0'; render(); },
   moreWeeks: () => { ui.moreWeeks = true; render(); },
   month: (d) => { const [y, m] = ui.month.split('-').map(Number); ui.month = iso(new Date(y, m - 1 + +d.d, 1)).slice(0, 7); render(); },
@@ -517,6 +520,7 @@ document.addEventListener('input', (e) => {
 function save(el, p) {
   const [k, a, b] = el.dataset.scope.split('|');
   if (k === 'week') return M.patchWeek(a, b, p);
+  if (k === 'prep') { const r = V.patch(a, { c: 'prep', date: b }, p), e = $('#preprefs'); if (e) e.innerHTML = h`${W.prepRefs(r)}`; return r; }
   const isNew = !V.get(a);
   const r = V.patch(a, isNew ? draft || {} : {}, p);
   if (isNew && route()[0] === 'new') { history.replaceState(null, '', `#/n/${a}/edit`); curHash = location.hash; }
