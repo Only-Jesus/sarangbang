@@ -1,7 +1,7 @@
 // 기록 보관함: 기기 저장(IndexedDB, 암호문) + 동기화(Firebase REST, 암호문)
 import { CONFIG } from './config.js';
 import * as C from './crypto.js';
-import { DEMO } from './util.js';
+import { DEMO, iso, validDate } from './util.js';
 
 const STORE = DEMO ? 'sarangbang-demo' : 'sarangbang';
 
@@ -41,8 +41,14 @@ export const unsent = () => !!(S?.dirty && cloud);   // 아직 서버에 올리�
 export const exists = async () => !!(await load());
 export const localState = async () => { const v = await load(); return !v ? 'none' : v.pin ? 'pin' : 'code'; };
 
-export const get = (id) => { const r = S?.recs[id]; return r && !r.del ? r : null; };
-export const all = (c) => S ? Object.values(S.recs).filter((r) => r.c === c && !r.del) : [];
+// 날짜, 이름, 연결 목록이 깨진 기록 하나 때문에 화면 전체가 비지 않도록, 보여 줄 때만 고쳐서 내준다(날짜는 마지막으로 고친 날)
+const DATED = ['week', 'memo', 'note', 'prep', 'event', 'care'];
+const sound = (r) => {
+  const d = DATED.includes(r.c) && !validDate(r.date), l = r.links != null && !Array.isArray(r.links), m = r.c === 'member' && !r.name;
+  return d || l || m ? { ...r, ...(d && { date: iso(new Date(r.u || 0)) }), ...(l && { links: [] }), ...(m && { name: '이름 없음' }) } : r;
+};
+export const get = (id) => { const r = S?.recs[id]; return r && !r.del ? sound(r) : null; };
+export const all = (c) => S ? Object.values(S.recs).filter((r) => r.c === c && !r.del).map(sound) : [];
 
 // 칸마다 고친 시각을 _t 에 함께 둔다: { u: 기록의 u, b: 따로 적지 않은 칸의 시각, f: { 칸: 시각 } }
 // _t.u 가 기록의 u 와 다르면 예전 버전이 고친 것이므로, 기록 전체를 u 에 고친 것으로 본다.

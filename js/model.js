@@ -160,7 +160,7 @@ export const progText = (t, p) => p?.s === 'done' ? '수료' : p?.s === 'on' ? (
 
 export const notes = (types) => V.all('note').filter((n) => types.includes(n.type)).sort((a, b) => b.date.localeCompare(a.date) || b.u - a.u);
 export const noteName = (n) => n.title?.trim() || `${sd(n.date)} ${NOTE[n.type].name}`;
-export const mentions = (id) => [...V.all('note'), ...V.all('week'), ...V.all('prep')].filter((r) => r.links?.some((l) => l.id === id && [...noteTexts(r), r.c === 'prep' && prepText(r), r.prayer, r.memo, r.heartT, r.spiritT, r.whyT].some((t) => t?.includes('@' + l.label))))
+export const mentions = (id) => [...V.all('note'), ...V.all('week'), ...V.all('prep')].filter((r) => r.links?.some((l) => l.id === id && [...noteTexts(r), r.c === 'prep' ? prepText(r) : '', r.prayer, r.memo, r.heartT, r.spiritT, r.whyT].some((t) => t?.includes('@' + l.label))))
   .sort((a, b) => b.date.localeCompare(a.date));
 
 // 기간 안의 모든 일정 (생일 자동 포함)

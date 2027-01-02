@@ -82,6 +82,12 @@ function page() {
 }
 function render() {
   if (!V.isOpen()) return;
+  try { draw(); } catch (e) {   // 빈 화면으로 두지 않고, 앱 파일을 새로 받는 단추와 오류 내용을 보인다
+    console.error(e); const at = /(\w+\.js)[^\s)]*?:(\d+):\d+/.exec(e.stack || '');
+    $('#view').innerHTML = h`<section class="card broke"><h2>화면을 불러오지 못했습니다</h2><p>적어 둔 기록은 지워지지 않았습니다. 아래 단추를 누르면 앱 파일만 새로 받아 다시 엽니다.</p><div class="btns"><button class="btn soft" data-act="backup">백업 파일 저장</button><button class="btn pri" data-act="appFix">앱 새로 받기</button></div><small class="mut">다시 받아도 그대로면 이 화면을 찍어 보내 주세요.<br>${e.message}${at ? ` (${at[1]} ${at[2]})` : ''}</small></section>`;
+  }
+}
+function draw() {
   if (!shell) {
     root.innerHTML = h`${DEMO ? h`<div class="demo">연습용입니다. 오늘을 ${full(today())}로 가정하며, 나오는 사람은 모두 가상입니다. <button class="link" data-act="demoReset">처음 상태로</button></div>` : ''}<header class="top"><a class="brand" href="#/"><img src="icons/icon-192.png" alt="" width="30" height="30"><span>우리 사랑방</span></a>
       <nav class="tabs" aria-label="화면">${W.TABS.map(([k, l, i]) => h`<a href="#/${k}" data-tab="${k}">${W.icon(i)}<span>${l}</span></a>`)}</nav>
@@ -253,6 +259,14 @@ const acts = {
   ansDel: (d) => { if (V.get(d.id)) V.patch(d.id, {}, { ans: '', ansT: '' }); closeDlg(); toast('응답 표시를 지웠습니다.'); },
   prepFold: (d, el) => { ui.prepOpen = el.getAttribute('aria-expanded') !== 'true'; render(); },
   leadAll: (d) => { ui.leadAll[d.id] = !ui.leadAll[d.id]; render(); },
+  appFix: async (d, el) => {
+    el.disabled = true; el.textContent = '받는 중…'; await V.flush().catch(() => {});
+    const own = performance.getEntriesByType('resource').map((x) => x.name.split('?')[0]).filter((u) => u.startsWith(location.origin) && /\.(js|css)$/.test(u) && !/\/sw\.js$/.test(u));
+    try { await Promise.all([...new Set([location.pathname, ...own])].map(async (u) => { const r = await fetch(u, { cache: 'reload' }); if (!r.ok) throw 0; })); } catch { el.disabled = false; el.textContent = '앱 새로 받기'; return toast('인터넷에 연결되지 않아 받지 못했습니다. 연결을 확인하고 다시 눌러 주세요.'); }
+    for (const r of await navigator.serviceWorker?.getRegistrations() || []) if (location.href.startsWith(r.scope)) await r.unregister();
+    for (const k of await caches.keys()) if (k.startsWith('sarangbang-') && !k.startsWith('sarangbang-bible')) await caches.delete(k);
+    location.reload();
+  },
   prepWeek: (d) => { ui.prepPast = d.v === '0'; render(); },
   todoFold: () => { ui.todoOpen = !ui.todoOpen; localStorage.todo = ui.todoOpen ? '1' : '0'; render(); },
   moreWeeks: () => { ui.moreWeeks = true; render(); },
@@ -748,10 +762,16 @@ async function start() {
 
 // 글꼴은 화면이 뜬 뒤에 받는다. 인터넷이 먹통이어도 앱이 기다리지 않는다
 document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap' }));
-// 새 버전을 받으면: 비밀번호를 누르기 전이면 바로 새로 열고, 쓰는 중이면 다음에 열 때 바뀐다
+// 새 버전은 다 받은 뒤 기다리게 해 두고, 앱 파일을 모두 읽은 화면에서만 바꾼다(옛 파일과 새 파일이 섞이지 않게).
+// 비밀번호를 누르기 전이면 바로 새로 열고, 쓰는 중이면 앱을 닫았다 열 때 바뀐다
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker, had = !!sw.controller;
-  sw.addEventListener('controllerchange', () => { if (!had) return; if (V.isOpen() || $('input', root)?.value || $('form[data-form=code],form[data-form=create]', root)) toast('새 버전을 받았습니다. 앱을 닫았다 열면 바뀝니다.'); else location.reload(); });
-  sw.register('sw.js').then((r) => { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); }); }).catch(() => {});
+  const inUse = () => V.isOpen() || $('input', root)?.value || $('form[data-form=code],form[data-form=create]', root), later = () => toast('새 버전을 받았습니다. 앱을 닫았다 열면 바뀝니다.');
+  sw.addEventListener('controllerchange', () => { if (!had) return; if (inUse()) later(); else location.reload(); });
+  sw.register('sw.js').then((r) => {
+    const ready = () => { if (r.waiting && had) { if (inUse()) later(); else r.waiting.postMessage('go'); } };
+    ready(); r.addEventListener('updatefound', () => { const n = r.installing; n?.addEventListener('statechange', () => { if (n.state === 'installed') ready(); }); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); });
+  }).catch(() => {});
 }
 if (!crypto?.subtle) root.textContent = '이 앱은 https 주소에서 열어야 합니다.'; else start();
