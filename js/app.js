@@ -7,6 +7,7 @@ import * as T from './memo.js';
 import * as F from './files.js';
 import * as K from './keywords.js';
 import * as D from './fmt.js';
+import * as R from './rt.js';
 const { ui } = M, $ = (s, r = document) => r.querySelector(s), root = $('#app'), dlg = $('#dlg'), menu = $('#mention');
 
 // ---------- 기기별 환경 ----------
@@ -50,7 +51,7 @@ const badPin = (d) => !V.PIN.test(d.pin) ? '숫자 4자리로 정해 주세요.'
 const route = () => decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/');
 let draft = null, stale = false, lastTop = null, shell = false; const scrolls = {};
 const go = (hash, replace) => replace ? location.replace('#/' + hash) : (location.hash = '#/' + hash);
-const isTyping = () => dlg.open || (document.activeElement?.matches?.('textarea,input,select') && $('#view')?.contains(document.activeElement));
+const isTyping = () => dlg.open || (document.activeElement?.matches?.('textarea,input,select,.rt') && $('#view')?.contains(document.activeElement));
 
 function page() {
   const [a, b, c] = route();
@@ -232,7 +233,7 @@ const acts = {
     openDlg(`${m.name} · ${t.name}`, h`${hid({ tid: d.tid, mid: d.mid })}<fieldset class="radios"><legend>수강 상태</legend>${[['', '미수강'], ['on', '진행 중'], ['done', '수료']].map(([v, l]) => h`<label><input type="radio" name="s" value="${v}" ${(p.s || '') === v ? raw('checked') : ''}><span>${l}</span></label>`)}</fieldset>
       <div class="two">${fld(`들은 주차${t.steps ? ` (전체 ${t.steps}주)` : ''}`, 'step', p.step, 'number', `min="0" max="${+t.steps || 200}"`)}${fld('수료일', 'date', p.date, 'date')}</div>${txt('메모', 'memo', p.memo)}${foot()}`, 'prog');
   },
-  atBtn: () => { const t = $('textarea[data-f=body]'); t.focus(); const b = t.value.slice(0, t.selectionStart); t.setRangeText((b && !/\s$/.test(b) ? ' ' : '') + '@', t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input', { bubbles: true })); },
+  atBtn: () => { const t = $('.rt[data-f=body]'), at = (document.activeElement === t ? R.sel(t)?.e : null) ?? (ft === t && fsel ? fsel.e : R.plain(t).length); t.focus({ preventScroll: true }); R.setSel(t, at); const b = R.before(t); R.insert(t, (b && !/\s$/.test(b) ? ' ' : '') + '@'); },
   doneNote: (d) => V.get(d.id) ? go('n/' + d.id, true) : go(d.type === 'sermon' ? 'sermon' : 'pray', true),
   delNote: (d) => openDlg('이 글을 삭제할까요?', h`<p>${M.noteName(V.get(d.id))}</p><p>휴지통에서 30일 동안 되돌릴 수 있습니다.</p><footer><span class="grow"></span><button type="button" class="btn danger" data-act="delNoteYes" data-id="${d.id}">삭제</button></footer>`, ''),
   delNoteYes: (d) => { const t = V.get(d.id).type; V.remove(d.id); closeDlg(); go(t === 'sermon' ? 'sermon' : 'pray', true); binned('글을'); },
@@ -457,12 +458,14 @@ document.addEventListener('input', (e) => {
     return;
   }
   if (el.dataset.live) { ui[el.dataset.live] = el.value; $('#list').innerHTML = el.dataset.live === 'q' ? h`${W.prayList()}` : h`${W.sermonList()}`; return; }
+  const rt = el.matches('.rt'), val = rt ? R.value(el) : el.value;
   if (el.matches('textarea')) grow(el);
+  if (rt) el.classList.toggle('blank', !val);
   // 키워드 칸보다 위에 쓸 때만 후보를 새로 그린다(아래에서 쓰는 중에 화면이 밀리지 않도록)
   if ($('#kw') && /^(title|body)$/.test(el.dataset.f || '')) { clearTimeout(kwT); kwT = setTimeout(drawKeys, 700); }
   if (!el.dataset.scope || !V.isOpen()) return;
   if (el.type === 'date' && !validDate(el.value)) return;
-  save(el, { [el.dataset.f]: el.value });
+  save(el, { [el.dataset.f]: val });
   const s = $('#saved'); if (s) s.textContent = '저장 중…';
   if (el.hasAttribute('data-mention')) mention(el);
 });
@@ -476,34 +479,44 @@ function save(el, p) {
 }
 
 // ---------- 글 꾸미기 ----------
-let ft = null;
-// 바뀐 부분만 고쳐 넣는다. 되돌리기(Ctrl+Z)가 되도록 입력한 것처럼 넣는다
-function rewrite(t, r) {
-  const o = t.value, n = r.text; let a = 0, z = 0;
-  while (a < o.length && a < n.length && o[a] === n[a]) a++;
-  while (z < o.length - a && z < n.length - a && o[o.length - 1 - z] === n[n.length - 1 - z]) z++;
-  t.focus({ preventScroll: true });
-  if (o !== n) {
-    t.setSelectionRange(a, o.length - z); let ok = false;
-    try { ok = document.execCommand('insertText', false, n.slice(a, n.length - z)); } catch { /* 아래에서 직접 넣는다 */ }
-    if (!ok || t.value !== n) { t.value = n; t.dispatchEvent(new Event('input', { bubbles: true })); }
-  }
-  t.setSelectionRange(r.s, r.e); closeMenu();
-}
+let ft = null, fsel = null, busy = false; // 마지막에 쓰던 글칸과 그 안의 커서 자리
+const rtOf = (e) => e?.closest?.('.rt') || null;
+const drawFmt = () => {
+  const on = rtOf(document.activeElement), st = on ? R.state() : {};
+  document.querySelectorAll('.fmt button').forEach((b) => { const { k, v } = b.dataset; if (k !== 'x') b.setAttribute('aria-pressed', String(!!on && (k === 'c' ? st.c === v : st[k]))); });
+};
+document.addEventListener('selectionchange', () => { const t = rtOf(document.activeElement); if (!t) return; const x = R.sel(t); if (x) { ft = t; fsel = { s: x.s, e: x.e }; } drawFmt(); });
 function decorate(k, v) {
-  const t = document.activeElement?.matches?.('[data-fmt]') ? document.activeElement : ft?.isConnected ? ft : null;
-  const r = t && D.apply(t.value, t.selectionStart, t.selectionEnd, k, v, (recOf(t)?.links || []).map((l) => l.label));
-  if (r) rewrite(t, r); else toast('꾸밀 글을 먼저 골라 주세요.');
+  const t = rtOf(document.activeElement) || (ft?.isConnected ? ft : null); if (!t) return toast('꾸밀 글을 먼저 골라 주세요.');
+  if (document.activeElement !== t) t.focus({ preventScroll: true });
+  if (!R.sel(t) || (ft === t && fsel && fsel.s !== fsel.e && R.sel(t).s === R.sel(t).e)) R.setSel(t, fsel?.s || 0, fsel?.e || 0);
+  busy = true; try { R.decorate(t, k, v, (recOf(t)?.links || []).map((l) => l.label)); } finally { busy = false; }
+  closeMenu(); drawFmt();
 }
-document.addEventListener('focusin', (e) => { if (e.target.matches('textarea')) ft = e.target.matches('[data-fmt]') ? e.target : null; });
+document.addEventListener('focusin', (e) => { const t = rtOf(e.target); if (t !== ft) { ft = t || (e.target.closest('.fmt') ? ft : null); fsel = null; } });
+document.addEventListener('focusout', () => setTimeout(drawFmt));
 for (const k of ['pointerdown', 'mousedown']) document.addEventListener(k, (e) => { if (e.target.closest?.('.fmt')) e.preventDefault(); });
 document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing || !e.target.matches?.('[data-fmt]')) return;
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing || !rtOf(e.target)) return;
   const k = { KeyB: 'b', KeyU: 'u' }[e.code]; if (k) { e.preventDefault(); decorate(k); }
 });
+// 저장하지 않는 꾸밈(기울임, 목록 등)은 들어오지 않게 한다
 document.addEventListener('beforeinput', (e) => {
-  const t = e.target; if (!/^insert(LineBreak|Paragraph)$/.test(e.inputType) || !e.cancelable || e.isComposing || !t.matches?.('[data-fmt]') || t.selectionStart !== t.selectionEnd) return;
-  const r = D.breakLine(t.value, t.selectionStart); if (r) { e.preventDefault(); rewrite(t, r); }
+  if (busy || !rtOf(e.target)) return;
+  const k = { formatBold: 'b', formatUnderline: 'u' }[e.inputType];
+  if (k || /^format|List$|HorizontalRule$/.test(e.inputType)) e.preventDefault();
+  if (k) decorate(k);
+});
+const MARK = 'text/x-sarangbang';
+for (const n of ['copy', 'cut']) document.addEventListener(n, (e) => {
+  const t = rtOf(e.target?.nodeType === 3 ? e.target.parentElement : e.target), x = t && R.picked(t); if (!x) return;
+  e.preventDefault(); e.clipboardData.setData('text/plain', x.plain); e.clipboardData.setData('text/html', x.html); e.clipboardData.setData(MARK, x.marked);
+  if (n === 'cut') document.execCommand('delete');
+});
+document.addEventListener('paste', (e) => {
+  const t = rtOf(e.target?.nodeType === 3 ? e.target.parentElement : e.target); if (!t) return;
+  const m = e.clipboardData.getData(MARK), p = e.clipboardData.getData('text/plain'); e.preventDefault();
+  if (m || p) R.insert(t, m || p, !!m);
 });
 
 // ---------- @ 불러오기 ----------
@@ -511,14 +524,14 @@ let mt = null, mItems = [], mi = 0;
 function closeMenu() { menu.hidden = true; mt = null; }
 const recOf = (el) => { const [k, a, b] = el.dataset.scope.split('|'); return k === 'week' ? M.week(a, b) : V.get(a); };
 function mention(t) {
-  const before = t.value.slice(0, t.selectionStart), x = before.match(/(?:^|[^A-Za-z0-9])@([^\n@]{0,30})$/), links = recOf(t)?.links || [];
+  const before = t.matches('.rt') ? R.before(t) : t.value.slice(0, t.selectionStart), x = before.match(/(?:^|[^A-Za-z0-9])@([^\n@]{0,30})$/), links = recOf(t)?.links || [];
   if (!x || links.some((l) => x[1].startsWith(l.label))) return closeMenu();
   const q = x[1].trim().toLowerCase(), self = t.dataset.scope.split('|')[1];
   const S = M.notes(['sermon']).filter((n) => n.id !== self && (!q || `${M.noteName(n)} ${n.ref || ''} ${n.who || ''} ${n.church || ''} ${n.kind || ''} ${n.tags || ''} ${sd(n.date)}`.toLowerCase().includes(q))).slice(0, 8).map((n) => ({ t: 'sermon', id: n.id, label: M.noteName(n).replace(/[\n@]/g, ' '), sub: [`${M.kindOf(n)} · ${sd(n.date)}`, n.ref, n.who].filter(Boolean).join(' · '), date: n.date }));
   const P = M.members().filter((m) => !q || m.name.toLowerCase().includes(q)).slice(0, q ? 8 : 4).map((m) => ({ t: 'member', id: m.id, label: m.name, sub: '사랑방원' }));
   // 구절로 찾으면 구절 그대로도 넣을 수 있다
-  const sq = q.replace(/\s+/g, ''), R = sq ? M.notes(['sermon']).filter((n) => n.id !== self && n.ref?.trim() && n.ref.replace(/\s+/g, '').toLowerCase().includes(sq)).slice(0, 5).map((n) => ({ t: 'sermon', id: n.id, label: n.ref.trim().replace(/[\n@]/g, ' '), sub: `구절 · ${M.noteName(n)} · ${sd(n.date)}`, date: n.date })) : [];
-  mItems = [...R, ...S, ...P];
+  const sq = q.replace(/\s+/g, ''), refs = sq ? M.notes(['sermon']).filter((n) => n.id !== self && n.ref?.trim() && n.ref.replace(/\s+/g, '').toLowerCase().includes(sq)).slice(0, 5).map((n) => ({ t: 'sermon', id: n.id, label: n.ref.trim().replace(/[\n@]/g, ' '), sub: `구절 · ${M.noteName(n)} · ${sd(n.date)}`, date: n.date })) : [];
+  mItems = [...refs, ...S, ...P];
   if (!mItems.length && q) return closeMenu();
   mt = t; mi = 0; menu.dataset.len = x[1].length + 1; drawMenu(); place(t);
 }
@@ -527,6 +540,11 @@ function drawMenu() {
   menu.hidden = false; $('[aria-selected=true]', menu)?.scrollIntoView({ block: 'nearest' });
 }
 function place(t) {
+  if (t.matches('.rt')) {
+    const c = R.caretRect(t), w = Math.min(340, innerWidth - 24), vh = visualViewport?.height || innerHeight, hgt = menu.offsetHeight;
+    Object.assign(menu.style, { width: w + 'px', left: Math.max(12, Math.min(c.left - 12, innerWidth - w - 12)) + scrollX + 'px', top: (c.bottom + 6 + hgt > vh && c.top > hgt ? c.top - hgt - 4 : c.bottom + 6) + scrollY + 'px' });
+    return;
+  }
   const c = getComputedStyle(t), m = document.createElement('div');
   for (const k of ['font', 'letterSpacing', 'lineHeight', 'padding', 'border', 'boxSizing', 'wordBreak', 'overflowWrap']) m.style[k] = c[k];
   Object.assign(m.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap', width: t.offsetWidth + 'px' });
@@ -541,6 +559,10 @@ function pick(i) {
   const links = [...(recOf(t)?.links || [])]; let label = it.label;
   const clash = links.find((l) => l.label === label && l.id !== it.id); if (clash) label += it.date ? ` (${sd(it.date)})` : ' ';
   if (!links.some((l) => l.id === it.id && l.label === label)) links.push({ t: it.t, id: it.id, label });
+  if (t.matches('.rt')) {
+    const end = R.sel(t).e; R.setSel(t, end - +menu.dataset.len, end); R.insert(t, `@${label} `);
+    save(t, { [t.dataset.f]: R.value(t), links }); return closeMenu();
+  }
   const end = t.selectionStart; t.setRangeText(`@${label} `, end - +menu.dataset.len, end, 'end');
   save(t, { [t.dataset.f]: t.value, links }); grow(t); closeMenu(); t.focus();
 }

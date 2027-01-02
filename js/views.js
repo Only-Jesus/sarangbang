@@ -3,6 +3,7 @@ import * as V from './vault.js';
 import * as M from './model.js';
 import * as K from './keywords.js';
 import * as D from './fmt.js';
+import * as R from './rt.js';
 const { ui } = M;
 
 const P = {
@@ -92,7 +93,8 @@ export function home(mid) {
 }
 
 const level = (w, f, names) => h`<div class="levels" role="group">${names.map((n, i) => h`<button data-act="level" data-f="${f}" data-v="${i + 1}" aria-pressed="${String(w?.[f] === i + 1)}">${n}</button>`)}</div>`;
-const area = (scope, f, v, ph, cls = '') => h`<textarea class="${cls}" data-scope="${scope}" data-f="${f}" data-mention ${scope.startsWith('note|') ? raw('data-fmt') : ''} rows="2" placeholder="${ph}" aria-label="${ph}">${v || ''}</textarea>`;
+// 설교, 묵상 글은 꾸민 모양이 바로 보이는 글칸(.rt), 나머지는 보통 글칸
+const area = (scope, f, v, ph, cls = '') => scope.startsWith('note|') ? h`<div class="rt ${cls} ${v ? '' : 'blank'}" contenteditable="true" role="textbox" aria-multiline="true" data-scope="${scope}" data-f="${f}" data-mention data-ph="${ph}" aria-label="${ph}">${R.html(v)}</div>` : h`<textarea class="${cls}" data-scope="${scope}" data-f="${f}" data-mention rows="2" placeholder="${ph}" aria-label="${ph}">${v || ''}</textarea>`;
 const stateLine = (w, f = 'all') => h`${/all|faith/.test(f) && (w.heart || w.heartT) && h`<p><span class="k">심적</span><span>${w.heart && h`<b class="lv">${M.HEART[w.heart - 1]}</b> `}${rich(w.heartT, w.links)}</span></p>`}${/all|faith/.test(f) && (w.spirit || w.spiritT) && h`<p><span class="k">영적</span><span>${w.spirit && h`<b class="lv">${M.SPIRIT[w.spirit - 1]}</b> `}${rich(w.spiritT, w.links)}</span></p>`}${/all|pray/.test(f) && w.prayer && h`<p><span class="k">기도</span><span>${rich(w.prayer, w.links)}</span></p>`}${/all|etc/.test(f) && M.bothOut(w) && (w.why || w.whyT) && h`<p><span class="k">결석</span><span>${w.why && h`<b class="lv">${M.WHY[w.why]}</b> `}${rich(w.whyT, w.links)}</span></p>`}${/all|etc/.test(f) && w.memo && h`<p><span class="k">특이</span><span>${rich(w.memo, w.links)}</span></p>`}`;
 
 // 월이 바뀔 때마다 제목을 넣는다
@@ -267,7 +269,7 @@ export function noteEdit(n) {
   ${n.type === 'sermon' ? h`${f('ref', '본문 말씀 (예: 요한복음 15:1-8)')}<div class="two"><div>${pickF('who', '설교자')}</div><div>${pickF('church', '교회')}</div></div>` : f('ref', '말씀 구절 (선택)')}
   <div class="sub in"><h3>${T.body}</h3><button class="btn tiny" data-act="atBtn">@ 설교 불러오기</button></div>${fmtBar()}${area(sc, 'body', n.body, T.body, 'tall')}
   ${n.type === 'sermon' ? h`<div class="kwbox"><div class="sub in"><h3>키워드 <small>${K.MAX}개까지</small></h3><button type="button" class="btn tiny" data-act="kwAi" data-id="${n.id}">Claude로 뽑기</button></div><div id="kw" data-id="${n.id}">${keyBox(n)}</div><form data-form="kw" class="kwadd"><input name="kw" list="dl-kw" autocomplete="off" maxlength="60" placeholder="직접 적기" aria-label="키워드 직접 적기"><datalist id="dl-kw">${M.tagCount().map(([t]) => h`<option value="${t}"></option>`)}</datalist><button class="btn soft">추가</button></form></div>` : ''}
-  ${n.type === 'sermon' ? Object.keys(M.PARTS).map(part) : ''}<small class="mut">@를 입력하면 설교나 사랑방원을 불러올 수 있어요. 글을 고르고 ‘가’ 단추를 누르면 ** 같은 표시가 붙고, 완료를 누르면 꾸민 모양으로 보입니다. 글은 자동으로 저장됩니다.</small></div></div>`;
+  ${n.type === 'sermon' ? Object.keys(M.PARTS).map(part) : ''}<small class="mut">@를 입력하면 설교나 사랑방원을 불러올 수 있어요. 글을 고르고 ‘가’ 단추를 누르면 바로 꾸며집니다. 글은 자동으로 저장됩니다.</small></div></div>`;
 }
 
 // ---------- 훈련 ----------
