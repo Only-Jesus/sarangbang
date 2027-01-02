@@ -78,21 +78,27 @@ export function todoCard(open) {
 }
 // 공지와 준비 글에서 @로 부른 설교, 사람
 export const prepRefs = (r) => { const t = M.prepText(r), l = (r?.links || []).filter((x) => t.includes('@' + x.label) && V.get(x.id)); return l.length ? h`<div class="chips">${l.map((x) => h`<a class="chip" href="#/${x.t === 'member' ? 'm' : 'n'}/${x.id}">${x.label}</a>`)}</div>` : ''; };
+// 그 주일에 전할 리더모임 글. 길면 앞부분만 보이고 눌러서 펼친다
+const leadCards = (l) => l.map((n) => {
+  const t = (n.body || '').trim(), long = t.length > 260 || t.split('\n').length > 7, all = !long || ui.leadAll[n.id], p = M.pics(n.id).length;
+  return h`<div class="leadn"><div class="sub in"><small><span class="tag k-sermon">${M.kindOf(n)}</span>${mdw(n.date)}</small><a class="link" href="#/n/${n.id}">글 열기</a></div><strong>${M.noteName(n)}</strong>
+    <div class="body ${all ? '' : 'cut'}">${t ? deco(t, n.links) : h`<span class="mut">정리한 내용이 없습니다.</span>`}</div>${p ? h`<small class="mut">사진 ${p}장은 글을 열면 보입니다.</small>` : ''}${long && h`<button class="link" data-act="leadAll" data-id="${n.id}" aria-expanded="${String(!!all)}">${all ? '접기' : '모두 보기'}</button>`}</div>`; });
+export const leadHint = (n) => M.isLead(n) && n.date ? `${md(M.leadSun(n.date))} 사랑방 준비의 ‘리더모임 공지’에서도 보입니다.` : '';
 // fold: 휴대폰에서는 목록 사이에 접히는 카드로, 컴퓨터에서는 오른쪽에 펼쳐서
 function prepCard(fold) {
   const { date, both } = M.prepDate(), r = M.prep(date) || {}, sc = `prep|${M.prepId(date)}|${date}`, n = daysBetween(today(), date);
   const past = date <= today(), log = past && (ui.prepTab.d === date ? ui.prepTab.v === 'log' : n < 0), came = log ? M.came(date) : [];
-  const has = !!M.prepText(r).trim(), open = !fold || (ui.prepOpen ?? has), when = n === 0 ? '오늘' : n === 1 ? '내일' : n > 0 ? `${n}일 뒤` : '';
+  const ls = M.leads(date), has = !!M.prepText(r).trim() || ls.length > 0, open = !fold || (ui.prepOpen ?? has), when = n === 0 ? '오늘' : n === 1 ? '내일' : n > 0 ? `${n}일 뒤` : '';
   const title = h`<h2>${md(date)} 사랑방 ${log ? '모임' : '준비'} <small>${when}</small></h2>`;
   return h`<section class="card prep">${fold ? h`<button class="fold" data-act="prepFold" aria-expanded="${String(open)}">${title}${icon('right')}</button>` : h`<div class="sub in">${title}<small class="saved" id="saved"></small></div>`}
-    ${!open ? h`<p class="mut clip">${(log ? [r.talk, r.grace, r.next] : []).concat(r.notice, r.plan).map((x) => x?.trim().split('\n')[0]).find(Boolean) || '리더모임 공지와 준비할 내용을 적어 두세요.'}</p>` : h`
+    ${!open ? h`<p class="mut clip">${(log ? [r.talk, r.grace, r.next] : []).concat(r.notice, ls[0] && `${M.kindOf(ls[0])} · ${M.noteName(ls[0])}`, r.plan).map((x) => x?.trim().split('\n')[0]).find(Boolean) || '리더모임 공지와 준비할 내용을 적어 두세요.'}</p>` : h`
     ${both && h`<div class="seg" role="group" aria-label="주일 고르기">${both.map((d, i) => h`<button data-act="prepWeek" data-v="${i}" aria-pressed="${String(d === date)}">${i ? '다가오는 주일' : '지난 주일'} ${sd(d)}</button>`)}</div>`}
     ${past && h`<div class="seg" role="group" aria-label="준비와 기록">${[['plan', '준비'], ['log', '모임 기록']].map(([k, l]) => h`<button data-act="prepTab" data-d="${date}" data-v="${k}" aria-pressed="${String(log === (k === 'log'))}">${l}</button>`)}</div>`}
     ${log ? h`<p class="mut came">${came.length ? `참석 ${came.length}명 · ${came.join(', ')}` : '출석에서 사랑방을 체크하면 참석한 사람이 나옵니다.'}</p>
     <h3>나눈 이야기</h3>${area(sc, 'talk', r.talk, '오늘 나눈 이야기, 기억할 말')}
     <h3>은혜받은 점</h3>${area(sc, 'grace', r.grace, '은혜받은 점, 감사한 일')}
     <h3>다음 주에 챙길 일 <small>한 줄에 하나씩</small></h3>${area(sc, 'next', r.next, '예: 새로 온 친구에게 연락하기')}
-    <div id="preprefs">${prepRefs(r)}</div><p class="mut">챙길 일은 ‘이번 주 할 일’에 나옵니다. @ 뒤에 이름을 적으면 그 사람 화면에도 이어집니다.</p>` : h`<h3>리더모임 공지</h3>${area(sc, 'notice', r.notice, '리더모임에서 나눈 내용과 사랑방에 전할 공지')}
+    <div id="preprefs">${prepRefs(r)}</div><p class="mut">챙길 일은 ‘이번 주 할 일’에 나옵니다. @ 뒤에 이름을 적으면 그 사람 화면에도 이어집니다.</p>` : h`<h3>리더모임 공지</h3>${leadCards(ls)}${area(sc, 'notice', r.notice, ls.length ? '더 적을 공지' : '리더모임에서 나눈 내용과 사랑방에 전할 공지')}
     <h3>사랑방 준비</h3>${area(sc, 'plan', r.plan, '주제, 본문, 나눌 질문, 준비물')}
     <div id="preprefs">${prepRefs(r)}</div><p class="mut">@시편 23:1-6처럼 적으면 말씀이, @ 뒤에 제목을 적으면 설교가 들어갑니다.</p>`}<a class="link" href="#/meet">지난 모임 모아보기</a>`}</section>`;
 }
@@ -104,10 +110,10 @@ const watchRow = (c) => h`<div class="care-row"><a href="#/m/${c.m.id}"><strong>
 // 지난 모임 모아보기
 export function meet() {
   const l = M.meets(), part = (t, x, links) => x?.trim() && h`<h3>${t}</h3><p class="pre">${rich(x.trim(), links)}</p>`;
-  return h`<div class="narrow"><div class="bar2"><a class="btn soft" href="#/">${icon('left')}사랑방</a></div><div class="head"><div><h1>지난 모임</h1><small class="mut">주일마다 나눈 이야기가 여기에 쌓입니다.</small></div></div><div class="stack">${l.length ? l.map((r) => { const c = M.came(r.date), js = M.chores(r), plan = [r.notice, r.plan].some((x) => x?.trim());
+  return h`<div class="narrow"><div class="bar2"><a class="btn soft" href="#/">${icon('left')}사랑방</a></div><div class="head"><div><h1>지난 모임</h1><small class="mut">주일마다 나눈 이야기가 여기에 쌓입니다.</small></div></div><div class="stack">${l.length ? l.map((r) => { const c = M.came(r.date), js = M.chores(r), ls = M.leads(r.date), plan = ls.length || [r.notice, r.plan].some((x) => x?.trim());
     return h`<section class="card meet"><div class="sub in"><h2>${md(r.date)} <small>${c.length ? `참석 ${c.length}명` : '참석 기록 없음'}</small></h2><button class="btn tiny" data-act="prepGo" data-d="${r.date}" data-tab="log">${M.hasLog(r) ? '고치기' : '기록 적기'}</button></div>${c.length ? h`<p class="mut">${c.join(', ')}</p>` : ''}
       ${part('나눈 이야기', r.talk, r.links)}${part('은혜받은 점', r.grace, r.links)}${js.length ? h`<h3>챙길 일</h3>${js.map(choreRow)}` : ''}
-      ${plan && h`<details><summary>준비한 내용</summary>${part('리더모임 공지', r.notice, r.links)}${part('사랑방 준비', r.plan, r.links)}</details>`}</section>`; }) : empty('아직 모임 기록이 없습니다', '모임을 마친 뒤 사랑방 화면의 모임 기록에 적어 보세요.')}</div></div>`;
+      ${plan ? h`<details><summary>준비한 내용</summary>${ls.length ? h`<h3>리더모임 글</h3>${ls.map((n) => h`<a class="lrow" href="#/n/${n.id}"><span class="grow"><strong>${M.noteName(n)}</strong><small>${M.kindOf(n)} · ${sd(n.date)}</small></span>${icon('right')}</a>`)}` : ''}${part('리더모임 공지', r.notice, r.links)}${part('사랑방 준비', r.plan, r.links)}</details>` : ''}</section>`; }) : empty('아직 모임 기록이 없습니다', '모임을 마친 뒤 사랑방 화면의 모임 기록에 적어 보세요.')}</div></div>`;
 }
 export function home(mid, wide) {
   const ms = M.members(), care = M.careList(), watch = M.watchList(), ws = ms.map((m) => M.week(ui.week, m.id));
@@ -353,7 +359,7 @@ export function noteEdit(n) {
   const pickF = (k, ph) => h`${raw(`<input type="text" list="dl-${k}" autocomplete="off"`)} data-scope="${sc}" data-f="${k}" value="${n[k] || ''}" placeholder="${ph}" aria-label="${ph}"><datalist id="dl-${k}">${M.used(k, n.id).map((x) => h`<option value="${x}"></option>`)}</datalist>`;
   const part = (k) => { const p = M.PARTS[k], box = area(sc, k, n[k], p.ph); return p.open ? h`<h3>${p.name}</h3>${box}` : h`<details class="part" data-part="${k}" ${n[k] || ui.parts[n.id + k] ? raw('open') : ''}><summary>${p.name}</summary>${box}</details>`; };
   return h`<div class="narrow"><div class="bar2"><a class="btn soft" href="#/${home4(n.type)}">${icon('left')}목록</a><small class="saved" id="saved"></small><span class="grow"></span><button class="btn pri" data-act="doneNote" data-id="${n.id}" data-type="${n.type}">완료</button></div>
-  <div class="card write"><div class="two">${n.type === 'sermon' ? h`<div>${pickF('kind', '설교 종류')}</div>` : h`<span class="tag k-${n.type}">${T.name}</span>`}${f('date', '날짜', 'date')}</div>
+  <div class="card write"><div class="two">${n.type === 'sermon' ? h`<div>${pickF('kind', '설교 종류')}</div>` : h`<span class="tag k-${n.type}">${T.name}</span>`}${f('date', '날짜', 'date')}</div>${n.type === 'sermon' ? h`<small class="mut" id="lead">${leadHint(n)}</small>` : ''}
   <div class="ttl">${f('title', T.title)}</div>
   ${n.type === 'sermon' ? h`${f('ref', '본문 말씀 (예: 요한복음 15:1-8)')}<div class="two"><div>${pickF('who', '설교자')}</div><div>${pickF('church', '교회')}</div></div>` : f('ref', '말씀 구절 (선택)')}
   <div class="sub in"><h3>${T.body}</h3><button class="btn tiny" data-act="atBtn">@ 설교 불러오기</button></div>${fmtBar()}${area(sc, 'body', n.body, T.body, 'tall')}${picBox(n.id)}

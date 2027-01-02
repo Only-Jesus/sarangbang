@@ -252,6 +252,7 @@ const acts = {
   },
   ansDel: (d) => { if (V.get(d.id)) V.patch(d.id, {}, { ans: '', ansT: '' }); closeDlg(); toast('응답 표시를 지웠습니다.'); },
   prepFold: (d, el) => { ui.prepOpen = el.getAttribute('aria-expanded') !== 'true'; render(); },
+  leadAll: (d) => { ui.leadAll[d.id] = !ui.leadAll[d.id]; render(); },
   prepWeek: (d) => { ui.prepPast = d.v === '0'; render(); },
   todoFold: () => { ui.todoOpen = !ui.todoOpen; localStorage.todo = ui.todoOpen ? '1' : '0'; render(); },
   moreWeeks: () => { ui.moreWeeks = true; render(); },
@@ -615,6 +616,7 @@ function save(el, p) {
   const isNew = !V.get(a);
   const r = V.patch(a, isNew ? draft || {} : {}, p);
   if (isNew && route()[0] === 'new') { history.replaceState(null, '', `#/n/${a}/edit`); curHash = location.hash; }
+  const e = ('kind' in p || 'date' in p) && $('#lead'); if (e) e.textContent = W.leadHint(r);
   return r;
 }
 

@@ -22,7 +22,7 @@ export const PARTS = {
   apply: { name: '적용과 결단', ph: '이번 주 삶에 적용할 것' },
   think: { name: '든 생각', ph: '설교를 들으면서 든 생각', open: true, old: true }, // 없앤 칸. 전에 적은 글이 있을 때만 보인다
 };
-const KINDS = ['주일 설교', '수요 예배', '금요 집회', '새벽 기도', '수련회'];
+const KINDS = ['주일 설교', '토요 리더모임', '수요 예배', '금요 집회', '새벽 기도', '수련회'];
 // 전에 적은 이름을 최근에 쓴 순서로
 export function used(f, except) {
   const l = notes(['sermon']).filter((n) => n.id !== except).map((n) => n[f]?.trim()).filter(Boolean);
@@ -77,6 +77,10 @@ export const prayers = (mid) => [
 // 리더모임 공지와 사랑방 준비: 주일마다 하나. 이번 주를 볼 때는 다가오는 주일의 것을 보인다
 export const prepId = (date) => `g-${date}`;
 export const prep = (date) => V.get(prepId(date));
+// 설교에 종류를 '리더모임'으로 적은 글은 그 주에 다가오는 주일(주일에 적었으면 그날)의 공지에 함께 보인다
+export const isLead = (n) => n?.type === 'sermon' && /리더모임/.test((n.kind || '').replace(/\s+/g, ''));
+export const leadSun = (d) => sundayOf(addDays(d, 6));
+export const leads = (date) => notes(['sermon']).filter((n) => isLead(n) && validDate(n.date) && leadSun(n.date) === date).reverse();
 export const prepText = (r) => ['notice', 'plan', 'talk', 'grace', 'next'].map((k) => r?.[k] || '').join('\n');
 // 모인 뒤에 적는 칸(나눈 이야기, 은혜받은 점, 챙길 일)
 export const hasLog = (r) => !!(r?.talk?.trim() || r?.grace?.trim() || r?.next?.trim());
@@ -204,4 +208,4 @@ export const BACKUP_DAYS = 30;
 export const backup = () => { const r = V.get('x-backup'), at = r?.at || ''; return { at, days: at ? Math.max(0, daysBetween(at, today())) : null, due: members().length > 0 && (!at || daysBetween(at, today()) >= BACKUP_DAYS) && !(r?.later > today()) }; };
 export const setBackup = (p) => V.patch('x-backup', { c: 'set' }, p);
 
-export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', sKind: '', sView: 'list', sTag: '', parts: {}, moreWeeks: false, prepPast: false, prepTab: { d: '', v: '' }, qb: '', qbBack: '', bibPart: 'all', bibMore: 1, bs: { k: '', l: [] }, bgo: 0, boff: '', bf: null, prepOpen: null, todoOpen: localStorage.todo !== '0' };
+export const ui = { week: sundayOf(today()), month: today().slice(0, 7), day: today(), evFilter: '', prayCat: 'all', prayMid: '', prayView: 'week', prayNew: false, logF: 'all', q: '', qs: '', sKind: '', sView: 'list', sTag: '', parts: {}, moreWeeks: false, prepPast: false, prepTab: { d: '', v: '' }, qb: '', qbBack: '', bibPart: 'all', bibMore: 1, bs: { k: '', l: [] }, bgo: 0, boff: '', bf: null, prepOpen: null, leadAll: {}, todoOpen: localStorage.todo !== '0' };
